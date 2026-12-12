@@ -1,0 +1,93 @@
+# The web version (web/README.md): test on every change, then deploy the Lambda code and the page.
+# No AWS key is stored anywhere: GitHub proves which repository and branch is asking, and AWS hands
+# this run a one-hour credential for the role starbour-web-github-deploy, which may only upload the
+# page, replace the game's Lambda code and refresh CloudFront.
+name: Web game
+
+on:
+  push:
+    branches: [main, web-game]
+    paths: ["web/**", "starbour/**", "controls_config.ini", ".github/workflows/web.yml"]
+  pull_request:
+    paths: ["web/**", "starbour/**", "controls_config.ini", ".github/workflows/web.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test the web adapter
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the game and the test tools
+        run: python -m pip install -e . pytest pytest-timeout
+      - name: Web adapter tests (rules of play time, the API, the grid against T2)
+        run: python -m pytest web/api/tests -q
+      - name: The page's scripts parse
+        run: for f in web/site/*.js; do node --check "$f"; done
+
+  deploy:
+    name: Deploy to starbour.selpha.com
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    concurrency: starbour-web-deploy
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STACK: starbour-web
+      AWS_REGION: eu-west-2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Build the Lambda bundle (the engine, its config, the web adapter, rich)
+        run: |
+          mkdir -p build/lambda
+          python -m pip install --target build/lambda "rich==15.0.0"
+          cp -r starbour build/lambda/
+          cp controls_config.ini build/lambda/
+          cp -r web/api/starbour_web web/api/index.py build/lambda/
+          find build/lambda -name __pycache__ -prune -exec rm -rf {} +
+          (cd build/lambda && zip -qr ../lambda.zip .)
+          ls -l build/lambda.zip
+      - name: Sign in to AWS with no stored key
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::713825413601:role/starbour-web-github-deploy
+          aws-region: eu-west-2
+      - name: Read the stack's settings
+        run: |
+          aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs" --output json > outputs.json
+          python - <<'EOF' >> "$GITHUB_ENV"
+          import json
+          out = {o["OutputKey"]: o["OutputValue"] for o in json.load(open("outputs.json"))}
+          for k in ("SiteBucket", "DistributionId", "FunctionName", "UserPoolId", "ClientId", "AuthDomain", "SiteUrl", "Region"):
+              print(f"{k}={out[k]}")
+          EOF
+      - name: Replace the game's code
+        run: |
+          aws lambda update-function-code --function-name "$FunctionName" --zip-file fileb://build/lambda.zip --query CodeSha256 --output text
+          aws lambda wait function-updated --function-name "$FunctionName"
+      - name: Upload the page
+        run: |
+          cat > web/site/config.js <<EOF
+          window.STARBOUR_CONFIG = { region: "$Region", userPoolId: "$UserPoolId", clientId: "$ClientId", authDomain: "$AuthDomain", redirectUri: "$SiteUrl" };
+          EOF
+          aws s3 sync web/site "s3://$SiteBucket" --delete --exclude "fonts/*" --cache-control "no-cache"
+          aws s3 sync web/site/fonts "s3://$SiteBucket/fonts" --delete --cache-control "public, max-age=31536000, immutable"
+          aws cloudfront create-invalidation --distribution-id "$DistributionId" --paths "/*" --query Invalidation.Id --output text
+      - name: Check the site answers
+        run: |
+          sleep 20
+          curl -fsS "$SiteUrl" | grep -q "<title>Master of Starbour</title>"
+          code=$(curl -s -o /dev/null -w "%{http_code}" "${SiteUrl}api/me")
+          echo "GET /api/me without a sign-in: $code (want 401)"
+          test "$code" = "401"
