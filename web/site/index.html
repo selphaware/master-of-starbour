@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Master of Starbour</title>
+<meta name="description" content="Master of Starbour: a turn-based starship strategy game. Explore, trade, fight or make peace, and find the Lodestone.">
+<meta name="theme-color" content="#050816">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/chakra-petch-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/syncopate-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="config.js"></script>
+<script src="auth.js" defer></script>
+<script src="chart.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+
+<!-- ============================================================ sign in -->
+<main id="screen-signin" class="screen" hidden>
+  <section class="hero">
+    <h1 class="wordmark">Master<br>of Starbour</h1>
+    <p class="lede">A turn-based starship strategy game. Chart a seeded universe, trade with planets, fight or make peace with rival captains, and find the Lodestone to become Master of Starbour.</p>
+    <ul class="facts">
+      <li>Every captain’s orders resolve at once when you end the turn.</li>
+      <li>Your game is saved after every command. Pick it up on any device.</li>
+      <li>Free accounts get 5 hours of play time each month.</li>
+    </ul>
+  </section>
+
+  <section class="dock" aria-labelledby="signin-title">
+    <h2 id="signin-title" class="dock-title">Sign in to play</h2>
+    <button id="btn-google" class="btn btn-google" type="button">
+      <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.97 10.72A5.4 5.4 0 0 1 3.68 9c0-.6.1-1.18.29-1.72V4.95H.96A9 9 0 0 0 0 9c0 1.45.35 2.83.96 4.05l3.01-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/></svg>
+      Continue with Google
+    </button>
+    <div class="or"><span>or use your email</span></div>
+
+    <form id="form-auth" class="form" novalidate>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" class="tab" data-mode="signin" aria-selected="true">Sign in</button>
+        <button type="button" role="tab" class="tab" data-mode="signup" aria-selected="false">Create account</button>
+      </div>
+      <label class="field" data-show="signin signup reset confirm newpass">
+        <span>Email</span>
+        <input id="in-email" type="email" autocomplete="email" required>
+      </label>
+      <label class="field" data-show="signin signup">
+        <span>Password</span>
+        <input id="in-password" type="password" autocomplete="current-password" minlength="8" required>
+      </label>
+      <p class="hint" data-show="signup">At least 8 characters, with a lower-case letter and a number.</p>
+      <label class="field" data-show="confirm newpass">
+        <span>Code from the email we sent you</span>
+        <input id="in-code" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+      </label>
+      <label class="field" data-show="newpass">
+        <span>New password</span>
+        <input id="in-newpass" type="password" autocomplete="new-password" minlength="8">
+      </label>
+      <p id="auth-msg" class="msg" role="status" aria-live="polite"></p>
+      <button id="btn-auth" class="btn btn-primary" type="submit">Sign in</button>
+      <div class="links">
+        <button type="button" class="link" data-goto="reset" data-show="signin">Forgot your password?</button>
+        <button type="button" class="link" data-goto="resend" data-show="confirm">Send the code again</button>
+        <button type="button" class="link" data-goto="signin" data-show="reset confirm newpass">Back to sign in</button>
+      </div>
+    </form>
+  </section>
+</main>
+
+<!-- ============================================================ loading / messages -->
+<main id="screen-wait" class="screen screen-center" hidden>
+  <div class="beacon" aria-hidden="true"></div>
+  <p id="wait-text">Connecting…</p>
+</main>
+
+<!-- ============================================================ no game yet -->
+<main id="screen-start" class="screen screen-center" hidden>
+  <div class="start">
+    <h1 class="wordmark small">Master of Starbour</h1>
+    <p id="start-text" class="lede">You have no game saved. A new game builds a fresh universe from a random seed and puts you in command of a small ship with 30 turns of food and water.</p>
+    <button id="btn-new" class="btn btn-lantern" type="button">Start a new game</button>
+    <details class="more">
+      <summary>Play a particular universe</summary>
+      <label class="field inline"><span>Seed</span><input id="in-seed" inputmode="numeric" placeholder="e.g. 1234"></label>
+      <p class="hint">The same seed builds the same universe, so friends can race through it.</p>
+    </details>
+    <p class="who"><span id="start-who"></span> <button type="button" class="link js-signout">Sign out</button></p>
+  </div>
+</main>
+
+<!-- ============================================================ the game -->
+<div id="screen-game" class="game" hidden>
+  <header class="bar">
+    <div class="brand"><span class="mark" aria-hidden="true"></span><span class="brand-name">Master of Starbour</span></div>
+    <div class="turn"><span class="turn-label">Turn</span> <span id="hud-turn" class="turn-no">0</span></div>
+    <div id="hud-shipline" class="shipline"></div>
+    <div class="bar-right">
+      <span id="clock" class="clock" title="Play time"></span>
+      <button id="btn-menu" class="iconbtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Account">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </button>
+      <div id="menu" class="menu" role="menu" hidden>
+        <p id="menu-who" class="menu-who"></p>
+        <button type="button" role="menuitem" id="btn-guide">How to play</button>
+        <button type="button" role="menuitem" id="btn-newgame">New game…</button>
+        <button type="button" role="menuitem" class="js-signout">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="chartwrap" aria-label="Star chart">
+    <div class="chart-top">
+      <div class="levels" role="tablist" aria-label="Chart level">
+        <button type="button" class="level" data-level="sector" role="tab">Sector</button>
+        <button type="button" class="level" data-level="galaxy" role="tab">Galaxy</button>
+        <button type="button" class="level" data-level="universe" role="tab">Universe</button>
+      </div>
+      <p id="chart-title" class="chart-title"></p>
+    </div>
+    <div id="alerts" class="alerts" aria-live="polite"></div>
+    <div class="chart-box">
+      <canvas id="chart" tabindex="0" aria-label="Star chart. Click a cell for orders."></canvas>
+      <div id="tip" class="tip" hidden></div>
+      <div id="pop" class="pop" hidden></div>
+    </div>
+    <ul id="legend" class="legend"></ul>
+  </section>
+
+  <aside class="side" aria-label="Ship and surroundings">
+    <section class="vitals" aria-label="Vitals">
+      <div class="gauge" id="g-shields"></div>
+      <div class="gauge" id="g-food"></div>
+      <div class="gauge" id="g-water"></div>
+      <dl class="stats">
+        <div><dt>Torpedoes</dt><dd id="s-torp"></dd></div>
+        <div><dt>Phasers</dt><dd id="s-phaser"></dd></div>
+        <div><dt>Engine</dt><dd id="s-engine"></dd></div>
+        <div><dt>Warp core</dt><dd id="s-warp"></dd></div>
+        <div><dt>Gold</dt><dd id="s-gold"></dd></div>
+        <div><dt>Silver</dt><dd id="s-silver"></dd></div>
+      </dl>
+      <div class="gauge thin" id="g-fear"></div>
+      <div class="gauge thin" id="g-respect"></div>
+      <p id="s-mastery" class="mastery"></p>
+    </section>
+
+    <div class="panes">
+      <div class="panetabs" role="tablist">
+        <button type="button" class="panetab" data-pane="near" role="tab">Nearby</button>
+        <button type="button" class="panetab" data-pane="orders" role="tab">Orders <span id="orders-n" class="count"></span></button>
+        <button type="button" class="panetab" data-pane="report" role="tab">Full report</button>
+      </div>
+      <div class="pane" id="pane-near"></div>
+      <div class="pane" id="pane-orders" hidden></div>
+      <div class="pane rich-pane" id="pane-report" hidden></div>
+    </div>
+  </aside>
+
+  <section class="console" aria-label="Command console">
+    <div id="log" class="log" role="log" aria-live="polite"></div>
+    <form id="form-cmd" class="cmdline" autocomplete="off">
+      <label for="in-cmd" class="prompt" id="prompt">&gt;</label>
+      <div class="cmdbox">
+        <input id="in-cmd" type="text" spellcheck="false" autocapitalize="off" placeholder="Type a command, e.g. move +3 -1, scan, help" aria-describedby="prompt">
+        <ul id="suggest" class="suggest" role="listbox" hidden></ul>
+      </div>
+      <button type="submit" class="btn btn-ghost" id="btn-send">Send</button>
+      <button type="button" class="btn btn-lantern" id="btn-end">End turn</button>
+    </form>
+    <div class="quick" aria-label="Quick commands">
+      <button type="button" data-cmd="scan">Scan</button>
+      <button type="button" data-cmd="stop">All stop</button>
+      <button type="button" data-cmd="status">Status</button>
+      <button type="button" data-cmd="fleet">Fleet</button>
+      <button type="button" data-cmd="help">Commands</button>
+    </div>
+  </section>
+</div>
+
+<!-- ============================================================ overlays -->
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+  <div class="modal-card">
+    <h2 id="modal-title"></h2>
+    <div id="modal-body"></div>
+    <div id="modal-actions" class="modal-actions"></div>
+  </div>
+</div>
+<canvas id="fireworks" aria-hidden="true" hidden></canvas>
+
+<template id="guide">
+  <ol class="guide">
+    <li><b>Read the chart.</b> The amber arrow is your ship. Planets are ringed discs, stars glow in their colour, other captains’ ships point down. Use Sector, Galaxy and Universe to zoom out.</li>
+    <li><b>Give orders.</b> Click a cell to set a course or pick a target, or type commands below. Movement, fire, trade and buy orders wait for the end of the turn; scan, status and help answer at once.</li>
+    <li><b>End the turn.</b> Every captain’s orders resolve together. A long course keeps going turn after turn until you arrive or type <code>stop</code>.</li>
+    <li><b>Keep the crew fed.</b> Food and water count down one turn at a time. At zero a countdown starts, and three turns later the crew mutinies. Dock on a planet’s cell and <code>buy food 10</code>, <code>buy water 10</code>.</li>
+    <li><b>Mind the hazards.</b> Parking in a star’s cell drains your shields and pulls you in. Black holes, neutron stars and wormholes pull from anywhere in their sector. The number beside your ship is how many turns you have to get out.</li>
+    <li><b>Make your name.</b> <code>scan</code> finds items to <code>pickup</code>; elements <code>upgrade</code> your ship or sell for silver. Winning battles raises fear; fair trades raise respect; starting fights costs respect.</li>
+    <li><b>Become Master.</b> With enough wealth, fear, respect and special items, the Lodestone appears somewhere guarded. Hold it and you are Master of Starbour.</li>
+  </ol>
+</template>
+</body>
+</html>
