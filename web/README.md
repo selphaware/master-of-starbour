@@ -30,7 +30,7 @@ and answers with what the page draws. D-169 in `docs/DECISIONS.md` records this.
 | Play time | `api/starbour_web/quota.py` | The rules below, and the DynamoDB counter |
 | Saves | `api/starbour_web/store.py` | One gzipped save per player in S3 |
 | API | `api/starbour_web/handler.py` | `GET /api/me`, `POST /api/ping`, `POST /api/game` (load, new, command) |
-| Page | `site/` | `index.html`, `style.css`, `auth.js` (sign-in), `chart.js` (the star chart), `app.js` (everything else) |
+| Page | `site/` | `index.html`, `style.css`, `auth.js` (sign-in), `chart.js` (the star chart), `app.js` (everything else), `privacy.html` (the privacy policy Google needs before the sign-in can be published) |
 | AWS | `infra/template.yaml` | One CloudFormation stack, `starbour-web`, in London (eu-west-2) |
 | Deploys | `../.github/workflows/web.yml` | Tests, then uploads the Lambda code and the page with a one-hour credential (no stored key) |
 | Local copy | `dev_server.py` | The whole game on your computer, no AWS |
