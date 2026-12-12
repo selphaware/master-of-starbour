@@ -108,6 +108,17 @@ code { font-family: var(--mono); font-size: 0.92em; color: var(--teal); }
 .tab[aria-selected="true"] { color: var(--star); border-bottom-color: var(--teal); }
 .links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; }
 
+.legal { margin: 24px 0 0; font-size: 14px; }
+
+/* ------------------------------------------------------------ privacy policy and other plain pages */
+body.doc { overflow: auto; }
+.doc-page { position: relative; z-index: 1; max-width: 68ch; margin: 0 auto; padding: 40px 22px 80px; }
+.doc-page h1 { margin: 24px 0 4px; font: 700 clamp(28px, 4.5vw, 42px)/1.1 var(--display); }
+.doc-page h2 { margin: 34px 0 8px; font: 600 20px var(--ui); color: var(--star); }
+.doc-page p, .doc-page li { color: #c9d2f0; line-height: 1.6; }
+.doc-page ul { padding-left: 22px; display: grid; gap: 8px; }
+.doc-page b { color: var(--star); }
+
 /* ------------------------------------------------------------ wait / start */
 .screen-center { min-height: 100dvh; display: grid; place-items: center; text-align: center; padding: 24px; }
 .beacon { width: 56px; height: 56px; margin: 0 auto 18px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--lantern); animation: spin 1s linear infinite; }
@@ -142,8 +153,8 @@ code { font-family: var(--mono); font-size: 0.92em; color: var(--teal); }
 .clock.paused { color: var(--mist); border-style: dashed; }
 .clock.low { color: var(--lantern); border-color: rgba(255, 181, 71, 0.5); }
 .menu { position: absolute; right: 0; top: 48px; z-index: 30; min-width: 220px; background: var(--plate); border: 1px solid var(--line-strong); display: grid; padding: 6px; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5); }
-.menu button { text-align: left; background: none; border: 0; padding: 10px 12px; cursor: pointer; }
-.menu button:hover, .menu button:focus-visible { background: #142456; }
+.menu button, .menu a { text-align: left; background: none; border: 0; padding: 10px 12px; cursor: pointer; color: var(--star); text-decoration: none; }
+.menu button:hover, .menu button:focus-visible, .menu a:hover, .menu a:focus-visible { background: #142456; }
 .menu-who { margin: 4px 12px 8px; color: var(--mist); font-size: 13px; overflow-wrap: anywhere; }
 
 /* ------------------------------------------------------------ chart */

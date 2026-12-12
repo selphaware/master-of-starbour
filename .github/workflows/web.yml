@@ -88,6 +88,7 @@ jobs:
         run: |
           sleep 20
           curl -fsS "$SiteUrl" | grep -q "<title>Master of Starbour</title>"
+          curl -fsS "${SiteUrl}privacy.html" | grep -q "<h1>Privacy policy</h1>"
           code=$(curl -s -o /dev/null -w "%{http_code}" "${SiteUrl}api/me")
           echo "GET /api/me without a sign-in: $code (want 401)"
           test "$code" = "401"
