@@ -134,6 +134,7 @@
       this.focus = null;
       this.hover = null;
       this.ping = 0;
+      this.preview = null;           // { level, cell } - where the command being built will take the ship
       this.layer = document.createElement("canvas");
       canvas.addEventListener("mousemove", (e) => this.onMove(e));
       canvas.addEventListener("mouseleave", () => { this.hover = null; this.opts.onHover && this.opts.onHover(null); });
@@ -416,6 +417,15 @@
             ctx.beginPath(); ctx.arc(px, py, G.cell * (0.6 + age * 8), 0, Math.PI * 2); ctx.stroke();
           }
         }
+      }
+      if (this.preview && this.preview.level === g.level && mark) {
+        const [ax, ay] = this.centre(mark[0], mark[1]), [bx, by] = this.centre(this.preview.cell[0], this.preview.cell[1]);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255,181,71,${0.55 + 0.4 * pulse})`; ctx.lineWidth = 2; ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath(); ctx.arc(bx, by, G.cell * 0.42, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
       }
       const f = this.focus || this.hover;
       if (f) {

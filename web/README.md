@@ -31,6 +31,7 @@ and answers with what the page draws. D-169 in `docs/DECISIONS.md` records this.
 | Saves | `api/starbour_web/store.py` | One gzipped save per player in S3 |
 | API | `api/starbour_web/handler.py` | `GET /api/me`, `POST /api/ping`, `POST /api/game` (load, new, command) |
 | Page | `site/` | `index.html`, `style.css`, `auth.js` (sign-in), `chart.js` (the star chart), `app.js` (everything else), `privacy.html` (the privacy policy Google needs before the sign-in can be published) |
+| Command deck | `site/deck.js`, `site/deckui.js` | Pick a command, fill in only what it needs, see the exact line it sends. `deck.js` holds each command's rules with no page code (when it applies, defaults, costs and ranges, the line it builds); `deckui.js` draws it. The server's `viewmodel.deck()` supplies prices, upgrade amounts, warp reach, weapon ranges and standing peace offers from the engine's own formulas, and `viewmodel.suggestions()` the one-tap chips |
 | AWS | `infra/template.yaml` | One CloudFormation stack, `starbour-web`, in London (eu-west-2) |
 | Deploys | `../.github/workflows/web.yml` | Tests, then uploads the Lambda code and the page with a one-hour credential (no stored key) |
 | Local copy | `dev_server.py` | The whole game on your computer, no AWS |
@@ -61,11 +62,12 @@ From the repository root, with Python 3.12:
 
 ```
 python -m pip install -e . pytest pytest-timeout
-python -m pytest web/api/tests -q          # 16 tests
+python -m pytest web/api/tests -q          # 18 tests (two need node)
 python web/dev_server.py                   # then open http://127.0.0.1:8765, any email and password
 ```
 
-The tests include: one request at a time gives the byte-identical snapshot the engine gives when
+The tests include: every command line the deck can build, across four game states (new, docked with cargo,
+in battle, offer standing), parses with the game's own parser and is not refused by the engine for its form; one request at a time gives the byte-identical snapshot the engine gives when
 run in one go (D-67); the sector grid matches `render_grid` cell for cell, with AI ships, a
 battle and the target marker; the page's data never carries the snapshot; the allowance, the
 owner's exemption, the month boundary, and refusal when time runs out.

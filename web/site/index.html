@@ -13,6 +13,8 @@
 <script src="config.js"></script>
 <script src="auth.js" defer></script>
 <script src="chart.js" defer></script>
+<script src="deck.js" defer></script>
+<script src="deckui.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -165,23 +167,19 @@
 
   <section class="console" aria-label="Command console">
     <div id="log" class="log" role="log" aria-live="polite"></div>
+    <div id="suggestions" class="suggestions" aria-label="Suggested next moves" hidden></div>
+    <div id="deck" class="deck"></div>
     <form id="form-cmd" class="cmdline" autocomplete="off">
       <label for="in-cmd" class="prompt" id="prompt">&gt;</label>
       <div class="cmdbox">
-        <input id="in-cmd" type="text" spellcheck="false" autocapitalize="off" placeholder="Type a command, e.g. move +3 -1, scan, help" aria-describedby="prompt">
+        <input id="in-cmd" type="text" spellcheck="false" autocapitalize="off" placeholder="Or type a command, e.g. move +3 -1" aria-describedby="prompt">
         <ul id="suggest" class="suggest" role="listbox" hidden></ul>
       </div>
       <button type="submit" class="btn btn-ghost" id="btn-send">Send</button>
       <button type="button" class="btn btn-lantern" id="btn-end">End turn</button>
     </form>
-    <div class="quick" aria-label="Quick commands">
-      <button type="button" data-cmd="scan">Scan</button>
-      <button type="button" data-cmd="stop">All stop</button>
-      <button type="button" data-cmd="status">Status</button>
-      <button type="button" data-cmd="fleet">Fleet</button>
-      <button type="button" data-cmd="help">Commands</button>
-    </div>
   </section>
+  <div id="composer" class="composer" hidden role="dialog" aria-label="Build a command"></div>
 </div>
 
 <!-- ============================================================ overlays -->

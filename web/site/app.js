@@ -6,6 +6,7 @@
   const C = window.STARBOUR_CONFIG || {};
   const Auth = window.StarbourAuth;
   const { Chart, legendIcon } = window.StarChart;
+  let deckUI = null;
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -230,6 +231,11 @@
     show("screen-game");
     if (!st.chart) {
       st.chart = new Chart($("#chart"), { onHover: hoverTip, onPick: pickCell });
+      deckUI = new window.StarbourDeckUI({
+        run: (line) => run(line), fill, getView: () => st.view, console: $(".console"),
+        view: (level) => run(level === "sector" ? "view follow" : `view ${level}`),
+        preview: (p) => { st.chart.preview = p; },
+      });
     }
     render(view);
     if (welcome) {
@@ -263,6 +269,7 @@
     $("#pane-report").innerHTML = v.status_html;
     fitReport();
     $("#btn-end").disabled = v.game_over;
+    if (deckUI) deckUI.render();
   }
 
   /* The report is T4's own 64-column text: size the type so a full line fits the pane (never below 9.5 px; it scrolls after that). */
@@ -370,7 +377,7 @@
         card.append(el("div", { class: "acts" },
           cmdBtn("Buy 10 food", "buy food 10"), cmdBtn("Buy 10 water", "buy water 10"), cmdBtn("Buy 2 torpedoes", "buy torpedo 2"),
           fillBtn("Sell…", "sell "), fillBtn("Barter…", `trade ${d.id} give  for `), fillBtn("Buy a ship…", "buy ship ")));
-        card.append(el("p", { class: "hint", text: "Prices and stock are in the ship’s log. Purchases happen when you end the turn." }));
+        card.append(el("p", { class: "hint", text: "Prices and stock are in the full report. Purchases happen when you end the turn." }));
       }
       p.append(card);
     }
@@ -450,6 +457,7 @@
   function pickCell(level, x, y, info, px, py) {
     const v = st.view;
     if (!v || st.busy) return;
+    if (deckUI && deckUI.wantsPick(level)) { deckUI.pick(level, x, y); return; }
     const g = v.grid, acts = [];
     if (level === "sector") {
       const c = info.cell;
@@ -459,10 +467,12 @@
         if ((v.orders || []).some((o) => /\bmove\b/.test(o))) acts.push(["All stop", "stop"]);
       } else {
         acts.push([c && c.kind === "planet" ? "Set course to dock here" : "Set course here", `move ${x} ${y}`]);
+        acts.push(["Course options…", null, null, null, () => deckUI.open("move", { x, y })]);
       }
       if (c && (c.kind === "ship_ai" || c.kind === "ship_ai_battle")) {
         const t = (v.targets.ships || []).find((s) => s.id === c.id);
         acts.push([`Fire on the ${c.name}`, `fire ${c.id}`, "danger"]);
+        acts.push(["Choose weapons…", null, null, null, () => deckUI.open("fire", { target: c.id })]);
         if (t && t.fighting) acts.push([`Offer peace to Captain ${t.captain}`, `peace offer ${t.captain_id}`]);
       }
       if (c && c.kind === "planet" && !isMe) acts.push([`Fire on ${c.name}`, `fire ${c.id}`, "danger"]);
@@ -471,7 +481,10 @@
     } else if (level === "galaxy") {
       const here = g.here && g.here[0] === x && g.here[1] === y;
       if (here) acts.push(["Show this sector", "view follow"]);
-      else acts.push([`Warp to sector ${x},${y}`, `warp ${g.galaxy[0]} ${g.galaxy[1]} ${x} ${y}`]);
+      else {
+        acts.push([`Warp to sector ${x},${y}`, `warp ${g.galaxy[0]} ${g.galaxy[1]} ${x} ${y}`]);
+        acts.push(["Warp options…", null, null, null, () => deckUI.open("warp", { gx: g.galaxy[0], gy: g.galaxy[1], sx: x, sy: y })]);
+      }
     } else {
       const here = g.here && g.here[0] === x && g.here[1] === y;
       if (here) acts.push(["Show this galaxy", "view galaxy"]);
@@ -481,8 +494,8 @@
     const pop = $("#pop");
     pop.textContent = "";
     pop.append(el("h3", { text: info.title }), el("p", { text: info.sub }));
-    for (const [label, line, tone, prefill] of acts) {
-      pop.append(el("button", { type: "button", class: tone || "", onclick: () => { closePop(); if (line) run(line); else fill(prefill); } },
+    for (const [label, line, tone, prefill, fn] of acts) {
+      pop.append(el("button", { type: "button", class: tone || "", onclick: () => { closePop(); if (fn) fn(); else if (line) run(line); else fill(prefill); } },
         label, line ? el("code", { text: line }) : null));
     }
     if (level === "universe") pop.append(el("p", { text: "Then type the sector, e.g. 8 8, and press Enter." }));
@@ -531,8 +544,9 @@
 
   async function run(line, confirmed) {
     line = String(line || "").trim();
-    if (!line || st.busy) return;
-    if (st.quota && st.quota.exhausted) { outOfTime(); return; }
+    if (!line || st.busy) return { ok: false, text: "Wait for the last command to finish." };
+    if (st.quota && st.quota.exhausted) { outOfTime(); return { ok: false, text: "No play time left this month." }; }
+    let outcome = { ok: true, text: "" };
     closePop();
     const isEnd = /^end$/i.test(line);
     st.busy = true;
@@ -551,7 +565,10 @@
       }
       if (res.mastery) mastery(res.mastery);
       if (res.game_over) gameOver(res.game_over);
+      const bad = (res.replies || []).find((x) => x.kind === "error");
+      if (bad) outcome = { ok: false, text: bad.text };
     } catch (e) {
+      outcome = { ok: false, text: e.message };
       if (e.code === "out_of_time") outOfTime();
       else if (e.code === "no_game") { st.endedOnce = true; showStart("There is no game saved. Start a new one."); }
       else if (e.code !== "signed_out") log("error", e.message, "alert");
@@ -562,6 +579,7 @@
       $("#btn-end").textContent = "End turn";
       $("#btn-end").disabled = !!(st.view && st.view.game_over);
     }
+    return outcome;
   }
 
   // ---------------------------------------------------------------- autocomplete and history
@@ -784,7 +802,6 @@
     }));
     addEventListener("resize", fitReport);
     $(".panetab[data-pane=near]").setAttribute("aria-selected", "true");
-    $$(".quick button").forEach((b) => b.addEventListener("click", () => run(b.dataset.cmd)));
     $("#btn-end").addEventListener("click", () => run("end"));
     $("#form-cmd").addEventListener("submit", onCmdSubmit);
     $("#in-cmd").addEventListener("input", suggest);
@@ -792,7 +809,7 @@
     $("#in-cmd").addEventListener("blur", () => setTimeout(() => { $("#suggest").hidden = true; }, 120));
     $("#modal").addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closePop();
+      if (e.key === "Escape") { closePop(); if (deckUI && $("#modal").hidden) deckUI.close(); }
     });
     for (const ev of ["keydown", "pointerdown", "pointermove", "wheel", "touchstart"]) addEventListener(ev, touched, { passive: true });
     document.addEventListener("visibilitychange", paintClock);
