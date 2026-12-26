@@ -386,7 +386,7 @@
         if (a == null || b == null) return [end];
         const wants = b * (who.factor == null ? 1 : who.factor);            // economy.resolve_barter: accepted when a >= b x factor (TR-06)
         return [[a + EPS >= wants ? "good" : "warn", `At list prices you give about ${Math.round(a)} silver of goods for about ${Math.round(b)}. ` +
-                 (a + EPS >= wants ? "They will accept." : `They will refuse: they want goods worth ${Math.ceil(wants - EPS)}.`)], end];
+                 (a + EPS >= wants ? (who.kind === "captain" ? "They will accept if they hold that much, which only they know." : "They will accept.") : `They will refuse: they want goods worth ${Math.ceil(wants - EPS)}.`)], end];
       },
       valid(v, c) { return v.give.length > 0 && v.get.length > 0 && v.give.concat(v.get).every(([i, n]) => i && n > 0) && !this.problem(v, c); },
       line(v) {
