@@ -25,6 +25,7 @@ from starbour_web.game import WebGame
 CFG = load_config(paths.config_path())
 DECK = Path(__file__).resolve().parents[2] / "site" / "deck.js"
 NODE = shutil.which("node")
+pytestmark = pytest.mark.timeout(90)      # every request rebuilds a universe, about a second apiece (two on a CI machine)
 
 RUNNER = r"""
 const vm = require("vm"), fs = require("fs");

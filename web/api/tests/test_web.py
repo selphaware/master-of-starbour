@@ -26,6 +26,7 @@ from starbour_web.store import MemoryStore
 CFG = load_config(paths.config_path())
 OWNER = "owner@example.com"
 PLAYER = "player@example.com"
+pytestmark = pytest.mark.timeout(90)      # every request rebuilds a universe, about a second apiece (two on a CI machine)
 
 
 def claims(email: str, verified: bool = True) -> dict:
