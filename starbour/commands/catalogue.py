@@ -169,9 +169,9 @@ def commands_in(group: str) -> list[CommandSpec]:
 
 
 def shields_footer(shield_recharge: float | None = None) -> str:
-    """CM-05 / HZ-07 / D-127: the line both ``help`` and ``help shields`` end with."""
+    """CM-05 / HZ-04 / HZ-07 / D-127 / D-173: the line both ``help`` and ``help shields`` end with."""
     amount = f"{shield_recharge:g}" if shield_recharge is not None else "shield_recharge"
-    return f"Shields recharge {amount} a turn outside hazards and battle (CM-05); planet cells are safe (HZ-07)."
+    return f"Shields recharge {amount} a turn outside hazards and battle (CM-05); planet cells are safe (HZ-07), except in the sector of a black hole, wormhole or neutron star (HZ-04)."
 
 
 def fire_numbers_line(numbers: dict) -> str:

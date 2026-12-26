@@ -294,20 +294,11 @@
     $("#chart-title").innerHTML = t;
   }
 
+  /* The server reads the queued move with the game's own parser; the chart only draws where it goes. */
   function course(v) {
-    const g = v.grid;
-    if (g.level !== "sector" || !g.ship) return null;
-    for (const line of v.orders || []) {
-      const m = line.match(/^\d+\.\s+(move|escape)\s+(\S+)\s+(\S+)/);
-      if (!m) continue;
-      const rel = /^[+-]/.test(m[2]) && /^[+-]/.test(m[3]);
-      let x = parseInt(m[2], 10), y = parseInt(m[3], 10);
-      if (rel || m[1] === "escape") { x += g.ship[0]; y += g.ship[1]; }
-      if (Number.isNaN(x) || Number.isNaN(y)) return null;
-      return [Math.max(0, Math.min(g.size[0] - 1, x)), Math.max(0, Math.min(g.size[1] - 1, y))];
-    }
-    return null;
+    return v.grid.level === "sector" && v.grid.ship && v.course ? v.course.cell : null;
   }
+  const fireRow = (v, id) => ((v.deck && v.deck.fire) || []).find((f) => f.id === id) || null;
 
   function alerts(v) {
     const box = $("#alerts");
@@ -316,9 +307,15 @@
     const add = (text, tone) => box.append(el("div", { class: "alert " + (tone || ""), text }));
     if (v.game_over) add("Your ship was destroyed. Start a new game from the account menu.", "danger");
     if (s && s.hazard) {
-      const kind = s.hazard.kind.replace(/_/g, " ");
-      add(`A ${kind} is pulling you in: ${s.hazard.turns_left} turn(s) to get out. Queue a move or a warp before you end the turn.`, "danger");
+      const z = s.hazard, kind = z.kind.replace(/_/g, " "), n = z.turns_left;
+      const how = z.kind === "star" && z.can_move ? "Move off its cell before you end the turn."
+        : z.can_warp ? "Warp out of this sector."
+        : z.can_move ? "Your warp core is too weak to jump from here: move further away, where the pull is weaker, then warp."
+        : z.kind === "wormhole" ? "Your engine and warp core cannot break free. You will come out alive at the other end."
+        : "Your engine and warp core cannot break free. Only an upgrade to one of them will help.";
+      add(`A ${kind} is pulling you in: ${n} turn${n === 1 ? "" : "s"} to get out. ${how}`, "danger");
     }
+    if (v.clash) add(v.clash);
     if (s && s.battle) add(`You are in battle ${s.battle}. Queue a fire order, offer peace, or escape out of range.`, "danger");
     if (h.mutiny != null) add(`Mutiny in ${h.mutiny} turn(s) unless you buy food and water.`, "danger");
     else if (!h.master && Math.min(h.food, h.water) <= h.warn_turns) add(`Supplies are low: ${Math.min(h.food, h.water)} turn(s) left. Dock at a planet and buy food and water.`);
@@ -374,10 +371,10 @@
       const card = el("div", { class: "docked" + (d.trades ? "" : " refuses") },
         el("div", {}, el("b", { text: `Docked at ${d.name}` }), " ", el("span", { class: "hint", text: d.trades ? "trades with you" : "refuses to trade: your respect is too low" })));
       if (d.trades) {
-        card.append(el("div", { class: "acts" },
-          cmdBtn("Buy 10 food", "buy food 10"), cmdBtn("Buy 10 water", "buy water 10"), cmdBtn("Buy 2 torpedoes", "buy torpedo 2"),
-          fillBtn("Sell…", "sell "), fillBtn("Barter…", `trade ${d.id} give  for `), fillBtn("Buy a ship…", "buy ship ")));
-        card.append(el("p", { class: "hint", text: "Prices and stock are in the full report. Purchases happen when you end the turn." }));
+        const quick = ((v.deck && v.deck.market) || {}).quick || [];
+        card.append(el("div", { class: "acts" }, ...quick.map((q) => cmdBtn(q.label, q.line)),
+          openBtn("Buy…", "buy"), openBtn("Sell…", "sell"), openBtn("Barter…", "trade")));
+        card.append(el("p", { class: "hint", text: "Prices and stock are in the full report. Purchases happen when you end the turn, so stay docked until then." }));
       }
       p.append(card);
     }
@@ -386,12 +383,13 @@
     else {
       const ul = el("ul", { class: "rows" });
       for (const s of t.ships) {
-        const acts = el("div", { class: "r-acts" }, cmdBtn("Fire", `fire ${s.id}`, "danger"));
+        const row = fireRow(v, s.id), inRange = row && row.weapons.length > 0;
+        const acts = el("div", { class: "r-acts" }, inRange ? cmdBtn("Fire", `fire ${s.id}`, "danger") : null);
         if (s.fighting) acts.append(cmdBtn("Offer peace", `peace offer ${s.captain_id}`));
-        acts.append(cmdBtn("Go to", `move ${s.cell[0]} ${s.cell[1]}`));
+        if (s.distance > 0) acts.append(cmdBtn("Go to", `move ${s.cell[0]} ${s.cell[1]}`));
         ul.append(el("li", { class: "row" + (s.fighting ? " foe" : "") },
           el("span", { class: "r-name", text: s.name + (s.guardian ? " (guardian)" : "") }),
-          el("span", { class: "r-sub", text: `Captain ${s.captain}, ${s.class}, ${s.distance} cell${s.distance === 1 ? "" : "s"} away` }), acts));
+          el("span", { class: "r-sub", text: `Captain ${s.captain}, ${s.class}, ${away(s.distance)}${inRange ? "" : ", out of range"}` }), acts));
       }
       p.append(ul);
     }
@@ -403,7 +401,7 @@
         const docked = t.docked && t.docked.id === pl.id;
         ul.append(el("li", { class: "row" + (pl.fighting ? " foe" : "") },
           el("span", { class: "r-name", text: pl.name }),
-          el("span", { class: "r-sub", text: docked ? "you are docked here" : `${pl.distance} cell${pl.distance === 1 ? "" : "s"} away${pl.hostile ? ", will not trade" : ""}` }),
+          el("span", { class: "r-sub", text: docked ? `you are docked here${pl.hostile ? ", will not trade" : ""}` : `${away(pl.distance)}${pl.hostile ? ", will not trade" : ""}` }),
           el("div", { class: "r-acts" }, docked ? null : cmdBtn("Set course", `move ${pl.cell[0]} ${pl.cell[1]}`))));
       }
       p.append(ul);
@@ -429,9 +427,10 @@
   function cmdBtn(label, line, tone) {
     return el("button", { type: "button", class: "mini" + (tone ? " " + tone : ""), title: line, onclick: () => run(line) }, label);
   }
-  function fillBtn(label, text) {
-    return el("button", { type: "button", class: "mini", title: text.trim(), onclick: () => fill(text) }, label);
+  function openBtn(label, name) {
+    return el("button", { type: "button", class: "mini", onclick: () => deckUI.open(name) }, label);
   }
+  function away(n) { return n === 0 ? "in your cell" : `${n} cell${n === 1 ? "" : "s"} away`; }
   function fill(text) {
     const i = $("#in-cmd");
     i.value = text;
@@ -458,47 +457,60 @@
     const v = st.view;
     if (!v || st.busy) return;
     if (deckUI && deckUI.wantsPick(level)) { deckUI.pick(level, x, y); return; }
-    const g = v.grid, acts = [];
+    const g = v.grid, acts = [], notes = [];
+    const things = info.all || [];
+    const fireAct = (id, label) => {
+      const row = fireRow(v, id);
+      if (row && row.weapons.length) { acts.push([label, `fire ${id}`, "danger"]); return true; }
+      if (row) notes.push(`${label}: ${row.why}.`);
+      return false;
+    };
     if (level === "sector") {
-      const c = info.cell;
       const isMe = g.ship && g.ship[0] === x && g.ship[1] === y;
+      const planet = things.find((c) => c.kind === "planet");
       if (isMe) {
+        if (v.targets.docked && v.targets.docked.trades) acts.push([`Trade with ${v.targets.docked.name}…`, null, null, () => deckUI.open("buy")]);
+        for (const it of ((v.deck && v.deck.here_items) || []).filter((k) => !k.guarded).slice(0, 3)) {
+          acts.push([`Pick up ${it.ultimate ? "the Lodestone" : it.element.replace(/_/g, " ")}`, `pickup ${it.element}`]);
+        }
         acts.push(["Scan this cell and sector", "scan"]);
-        if ((v.orders || []).some((o) => /\bmove\b/.test(o))) acts.push(["All stop", "stop"]);
+        if (v.course) acts.push(["All stop", "stop"]);
       } else {
-        acts.push([c && c.kind === "planet" ? "Set course to dock here" : "Set course here", `move ${x} ${y}`]);
-        acts.push(["Course options…", null, null, null, () => deckUI.open("move", { x, y })]);
+        acts.push([planet ? `Set course to dock at ${planet.name}` : "Set course here", `move ${x} ${y}`]);
+        acts.push(["Course options…", null, null, () => deckUI.open("move", { x, y })]);
+        const star = things.find((c) => c.kind === "star"), hole = things.find((c) => ["black_hole", "neutron_star", "wormhole"].includes(c.kind));
+        if (hole) notes.push(`That is the ${hole.kind.replace(/_/g, " ")} itself.${hole.kind === "wormhole" ? "" : " Sailing into it is fatal."}`);
+        else if (star) notes.push("That cell is a star. It drains your shields and pulls you in, and a heavy one destroys a ship the turn it arrives.");
       }
-      if (c && (c.kind === "ship_ai" || c.kind === "ship_ai_battle")) {
-        const t = (v.targets.ships || []).find((s) => s.id === c.id);
-        acts.push([`Fire on the ${c.name}`, `fire ${c.id}`, "danger"]);
-        acts.push(["Choose weapons…", null, null, null, () => deckUI.open("fire", { target: c.id })]);
+      for (const c of things.filter((k) => k.kind === "ship_ai" || k.kind === "ship_ai_battle").slice(0, 3)) {
+        const t = (v.targets.ships || []).find((k) => k.id === c.id);
+        if (fireAct(c.id, `Fire on the ${c.name}`)) acts.push(["Choose weapons…", null, null, () => deckUI.open("fire", { target: c.id })]);
         if (t && t.fighting) acts.push([`Offer peace to Captain ${t.captain}`, `peace offer ${t.captain_id}`]);
       }
-      if (c && c.kind === "planet" && !isMe) acts.push([`Fire on ${c.name}`, `fire ${c.id}`, "danger"]);
-      if (c && c.kind === "ship_owned") acts.push([`Take command of the ${c.name}`, `ship ${c.id}`]);
-      if (c && c.kind && c.kind.startsWith("item") && isMe) acts.push(["Pick it up…", null, null, "pickup "]);
+      if (planet && !isMe) fireAct(planet.id, `Fire on ${planet.name}`);
+      for (const c of things.filter((k) => k.kind === "ship_owned").slice(0, 3)) acts.push([`Take command of the ${c.name}`, `ship ${c.id}`]);
     } else if (level === "galaxy") {
       const here = g.here && g.here[0] === x && g.here[1] === y;
       if (here) acts.push(["Show this sector", "view follow"]);
       else {
-        acts.push([`Warp to sector ${x},${y}`, `warp ${g.galaxy[0]} ${g.galaxy[1]} ${x} ${y}`]);
-        acts.push(["Warp options…", null, null, null, () => deckUI.open("warp", { gx: g.galaxy[0], gy: g.galaxy[1], sx: x, sy: y })]);
+        const why = deckUI ? deckUI.warpProblem({ gx: g.galaxy[0], gy: g.galaxy[1], sx: x, sy: y }) : null;
+        if (why) notes.push(why); else acts.push([`Warp to sector ${x},${y}`, `warp ${g.galaxy[0]} ${g.galaxy[1]} ${x} ${y}`]);
+        acts.push(["Warp options…", null, null, () => deckUI.open("warp", { gx: g.galaxy[0], gy: g.galaxy[1], sx: x, sy: y })]);
       }
     } else {
       const here = g.here && g.here[0] === x && g.here[1] === y;
       if (here) acts.push(["Show this galaxy", "view galaxy"]);
-      else if ((g.galaxies || []).some((k) => k[0] === x && k[1] === y)) acts.push([`Warp to galaxy ${x},${y}…`, null, null, `warp ${x} ${y} `]);
+      else if ((g.galaxies || []).some((k) => k[0] === x && k[1] === y)) acts.push([`Warp to galaxy ${x},${y}…`, null, null, () => deckUI.openWarpTo(x, y)]);
     }
     if (!acts.length) return;
     const pop = $("#pop");
     pop.textContent = "";
     pop.append(el("h3", { text: info.title }), el("p", { text: info.sub }));
-    for (const [label, line, tone, prefill, fn] of acts) {
-      pop.append(el("button", { type: "button", class: tone || "", onclick: () => { closePop(); if (fn) fn(); else if (line) run(line); else fill(prefill); } },
+    for (const [label, line, tone, fn] of acts) {
+      pop.append(el("button", { type: "button", class: tone || "", onclick: () => { closePop(); if (fn) fn(); else run(line); } },
         label, line ? el("code", { text: line }) : null));
     }
-    if (level === "universe") pop.append(el("p", { text: "Then type the sector, e.g. 8 8, and press Enter." }));
+    for (const n of notes) pop.append(el("p", { class: "pop-note", text: n }));
     pop.hidden = false;
     $("#tip").hidden = true;
     const box = $(".chart-box").getBoundingClientRect(), cv = $("#chart").getBoundingClientRect();

@@ -102,6 +102,17 @@
       if (first) first.focus({ preventScroll: true });
     }
 
+    /* Open the warp picker for another galaxy, at the sector of it nearest to the ship. */
+    openWarpTo(gx, gy) { const c = this.ctx(); this.open("warp", c.ship ? SPECS.warp.nearest(gx, gy, c) : null); }
+
+    /* Why the engine would refuse this jump at full power, or null. */
+    warpProblem(to) {
+      const c = this.ctx(), why = SPECS.warp.available(c);
+      if (why) return why;
+      const v = Object.assign(SPECS.warp.defaults(c), to);
+      return SPECS.warp.valid(v, c) ? null : (SPECS.warp.info(v, c)[0] || [])[1] || null;
+    }
+
     explain(spec, why) {
       this.cur = null;
       this.o.console.classList.add("composing");
@@ -165,8 +176,8 @@
         const dx = x - c.ship.cell[0], dy = y - c.ship.cell[1];
         if (!dx && !dy) return;
         v.dx = Math.sign(dx); v.dy = Math.sign(dy); v.dist = Math.max(Math.abs(dx), Math.abs(dy));
-      } else if (name === "warp" && level === "galaxy") { v.gx = c.ship.galaxy[0]; v.gy = c.ship.galaxy[1]; v.sx = x; v.sy = y; }
-      else if (name === "warp" && level === "universe") { v.gx = x; v.gy = y; }
+      } else if (name === "warp" && level === "galaxy") { v.sx = x; v.sy = y; }          // the galaxy field keeps what was chosen for it
+      else if (name === "warp" && level === "universe") Object.assign(v, SPECS.warp.nearest(x, y, c));
       else return;
       this.draw();
     }
@@ -228,7 +239,7 @@
         wrap.append(s);
       } else if (f.type === "seg") {
         const g = el("div", { class: "seg", role: "group", "aria-label": f.label });
-        for (const [val, label] of f.options) {
+        for (const [val, label] of resolve(f.options, v)) {
           g.append(el("button", { type: "button", "data-k": `${f.key}:${val}`, "aria-pressed": String(v[f.key] === val), onclick: () => set(f.key, val) }, label));
         }
         wrap.append(g);

@@ -1,6 +1,6 @@
 """Movement rules - impulse against pull, persistent moves, the warp curve and reach (pure).
 
-MV-01...05, CMD-06, CMD-07, HZ-10, CFG-22, CFG-23, D-73, D-98, D-101.  No rich, no zmq, no
+MV-01...05, CMD-06, CMD-07, HZ-10, CFG-22, CFG-23, D-73, D-98, D-101, D-175.  No rich, no zmq, no
 state object.  The tab 9 warp calculator rows are the test vectors (tests/test_movement.py):
 1 -> 1.00, 2 -> 2.009, 3 -> 3.068, 5 -> 5.946, 8 -> 24.91, 9.9 -> 142; 10 -> anywhere.
 """
@@ -42,6 +42,25 @@ def step_towards(cell: Coord, target: Coord, cells: int) -> Coord:
         x += sign(target[0] - x)
         y += sign(target[1] - y)
     return x, y
+
+
+def safe_step(cell: Coord, target: Coord, cells: int, blocked: set[Coord], size: Coord) -> Coord:
+    """D-175: ``step_towards``, but a turn never ends on a ``blocked`` cell (a star or a hole) that merely lies on the way.
+
+    The step is shortened to the last clear cell, as an AI captain's is (``ai.restock_step``, D-144); when every shorter step is
+    blocked too, the ship sidesteps to the clear neighbour nearest the target.  A blocked ``target`` was chosen: it is flown to.
+    """
+    new = step_towards(cell, target, cells)
+    if cells <= 0 or new not in blocked or new == tuple(target):
+        return new
+    for n in range(int(cells) - 1, 0, -1):
+        new = step_towards(cell, target, n)
+        if new not in blocked:
+            return new
+    around = [(cell[0] + dx, cell[1] + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if (dx, dy) != (0, 0)]
+    clear = [c for c in around if 0 <= c[0] < size[0] and 0 <= c[1] < size[1] and c not in blocked]
+    return min(clear, key=lambda c: (max(abs(target[0] - c[0]), abs(target[1] - c[1])), abs(target[0] - c[0]) + abs(target[1] - c[1]), c),
+               default=(cell[0], cell[1]))
 
 
 def remaining(cell: Coord, target: Coord) -> Coord:

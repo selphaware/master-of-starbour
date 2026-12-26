@@ -281,6 +281,40 @@ def test_neutron_star_destroys_without_drain(small_state: GameState, small_cfg: 
     assert small_state.game_over_turn == 3 and small_state.last_stats["destroyed"][0]["cause"] == "neutron_star"
 
 
+def test_a_course_keeps_off_a_star_on_the_way(small_state: GameState, small_cfg: GameConfig) -> None:
+    """D-175: a heavy star destroys a ship the turn it stops there (HZ-02 with N = 1), so a course to somewhere else never does."""
+    ship = small_state.active_ship()
+    clear_sector(small_state, ship)
+    put(small_state, ship, (0, 5))
+    ship.engine = 4.0
+    place_star(small_state, ship, (4, 5), mass=9.0, bucket="high")
+    assert isinstance(O.submit(small_state, parse("move 10 5", ship.id), small_cfg), O.Accepted)
+    small_state, events = run_turns(small_state, small_cfg, 1)
+    assert ship.id in small_state.ships and ship.cell == (3, 5) and not small_state.game_over
+    assert any("kept off the star at 4,5" in t for t in texts(events, "TP-02"))
+    small_state, _ = run_turns(small_state, small_cfg, 2)
+    assert ship.cell == (10, 5), "and still arrives"
+
+
+def test_a_course_ends_at_a_wormhole_crossing(small_state: GameState, small_cfg: GameConfig) -> None:
+    """D-172: a persisting move (D-98) is a cell of the sector it was plotted in - the crossing drops it, with a line saying so."""
+    ship = small_state.active_ship()
+    clear_sector(small_state, ship)
+    here = (ship.galaxy, ship.sector)
+    other = next(k for k in sorted(small_state.world.sectors) if k != here)
+    psector = small_state.world.sectors[other]
+    for cell in list(psector.grid.coords()):
+        psector.grid.remove(*cell)
+    psector.grid.set(4, 4, Hole(WORMHOLE, (4, 4), small_cfg.blackhole_mass, (here[0], here[1], (5, 5))))
+    place_hole(small_state, ship, (5, 5), WORMHOLE, small_cfg.blackhole_mass, (other[0], other[1], (4, 4)))
+    put(small_state, ship, (6, 5))
+    assert isinstance(O.submit(small_state, parse("move 11 11", ship.id), small_cfg), O.Accepted)
+    small_state, events = run_turns(small_state, small_cfg, 1)
+    assert (ship.galaxy, ship.sector) == other
+    assert small_state.move_remaining(ship.id) is None and not small_state.queues.get(ship.id)
+    assert any("ended with the crossing" in s for s in texts(events, "TP-03"))
+
+
 def test_wormhole_crossing_keeps_the_ship_alive(small_state: GameState, small_cfg: GameConfig) -> None:
     """HZ-05 / D-102: emerge at the free cell nearest the partner, counter reset, inside its range."""
     ship = small_state.active_ship()

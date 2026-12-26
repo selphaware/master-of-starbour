@@ -1,5 +1,7 @@
 /* The star chart: T2 Grid drawn on a canvas. The server sends each cell's kind (web/api/starbour_web/viewmodel.py);
-   this file only decides how a kind looks. Three levels: sector (24 x 24 cells), galaxy (sectors), universe (galaxies). */
+   this file only decides how a kind looks. Three levels: sector (24 x 24 cells), galaxy (sectors), universe (galaxies).
+   A cell's "under" list holds what its top glyph would hide (D-171): planets and stars are always drawn, and a ship
+   that shares their cell stands beside them in orbit, so a planet never vanishes under a ship. */
 "use strict";
 
 (function () {
@@ -13,6 +15,9 @@
   const TINTS = { black_hole: "rgba(255,60,60,0.16)", wormhole: "rgba(155,123,255,0.18)", neutron_star: "rgba(232,110,255,0.15)", star: "rgba(255,190,60,0.20)" };
   const NAMES = { star: "Star", planet: "Planet", black_hole: "Black hole", neutron_star: "Neutron star", wormhole: "Wormhole", item: "Item (scanned)",
                   item_special: "Special item", ship_active: "Your ship", ship_owned: "Your fleet", ship_ai: "Captain’s ship", ship_ai_battle: "Enemy in battle" };
+  const BODIES = new Set(["planet", "star", "black_hole", "neutron_star", "wormhole"]);
+  const ORBIT = 0.32, ORBIT_SCALE = 0.8;      // a ship on a body's cell: how far up and right of centre (in cells), and how large
+  const GLIDE_MS = 750;                       // the ship sails to its new cell when a turn resolves
   const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   // ---------------------------------------------------------------- glyph painters (cx, cy = centre; r = half a cell)
@@ -146,10 +151,17 @@
     }
 
     set(grid, course) {
-      const moved = this.grid && grid && this.grid.turn !== grid.turn;
+      const was = this.grid, moved = was && grid && was.turn !== grid.turn;
       this.grid = grid;
       this.course = course || null;
-      if (moved && !reduced) this.ping = performance.now();
+      this.glide = null;
+      if (moved && !reduced) {
+        const same = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
+        const sailed = was.level === "sector" && grid.level === "sector" && was.ship && grid.ship && grid.turn === was.turn + 1 &&
+                       same(was.galaxy, grid.galaxy) && same(was.sector, grid.sector) && !same(was.ship, grid.ship);
+        if (sailed) this.glide = { from: this.berth(was), t0: performance.now() };
+        this.ping = performance.now() + (sailed ? GLIDE_MS : 0);
+      }
       this.focus = null;
       this.resize(true);
     }
@@ -192,21 +204,34 @@
       return [g.x0 + (x + 0.5) * g.cell, g.y0 + (y + 0.5) * g.cell];
     }
 
+    /* Where the player's ship is drawn, in cells: the middle of its cell, or to its upper right when it shares the cell with a
+       planet, a star or another ship (which then stands to the upper left). */
+    berth(g) {
+      const c = (g.cells || []).find((k) => k.kind === "ship_active");
+      const orbit = !!(c && (c.under || []).some((u) => BODIES.has(u.kind) || u.kind.startsWith("ship_")));
+      return { x: g.ship[0] + (orbit ? ORBIT : 0), y: g.ship[1] - (orbit ? ORBIT : 0), scale: orbit ? ORBIT_SCALE : 1 };
+    }
+
+    /* Everything in a cell, top first. */
+    static things(cell) { return cell ? [cell, ...(cell.under || []).slice().reverse()] : []; }
+
+    static nameOf(c) {
+      if (c.kind === "planet") return `Planet ${c.name}${c.hostile ? " (will not trade)" : ""}`;
+      if (c.kind === "ship_active") return `Your ship, the ${c.name}`;
+      if (c.kind.startsWith("ship_")) return `${c.name}, ${c.class}${c.captain ? ", Captain " + c.captain : ""}`;
+      if (c.kind === "star") return `${(c.colour || "").replace("-", " ")} star`.trim().replace(/^./, (m) => m.toUpperCase());
+      if (c.kind.startsWith("item") && c.name) return `${NAMES[c.kind]}: ${c.name}`;
+      return NAMES[c.kind] || c.kind;
+    }
+
     describe(x, y) {
       const g = this.grid;
       if (!g) return null;
       if (g.level === "sector") {
         const c = (g.cells || []).find((k) => k.x === x && k.y === y);
-        let what = "Empty space";
-        if (c) {
-          what = NAMES[c.kind] || c.kind;
-          if (c.kind === "planet") what = `Planet ${c.name}${c.hostile ? " (will not trade)" : ""}`;
-          else if (c.kind === "ship_active") what = `Your ship, the ${c.name}`;
-          else if (c.kind.startsWith("ship_")) what = `${c.name}, ${c.class}${c.captain ? ", Captain " + c.captain : ""}`;
-          else if (c.kind === "star") what = `${(c.colour || "").replace("-", " ")} star`.replace(/^./, (m) => m.toUpperCase());
-          else if (c.kind.startsWith("item") && c.name) what = `${NAMES[c.kind]}: ${c.name}`;
-        }
-        return { title: what, sub: `cell ${x}, ${y}`, cell: c || null };
+        const all = Chart.things(c);
+        const also = all.slice(1).map((k) => Chart.nameOf(k));
+        return { title: c ? Chart.nameOf(c) : "Empty space", sub: `cell ${x}, ${y}${also.length ? `. Also here: ${also.join("; ")}` : ""}`, cell: c || null, all };
       }
       if (g.level === "galaxy") {
         const has = (lst) => (lst || []).some((v) => v[0] === x && v[1] === y);
@@ -314,9 +339,22 @@
       }
       if (this.course) this.drawCourse(ctx, G);
       for (const c of g.cells || []) {
-        if (c.kind === "ship_active") continue;
         const [px, py] = this.centre(c.x, c.y);
-        (paint[c.kind] || paint.item)(ctx, px, py, r, c);
+        const all = [...(c.under || []), c];
+        const body = all.find((k) => BODIES.has(k.kind)), loose = all.filter((k) => k !== body && !k.kind.startsWith("ship_"));
+        const ships = all.filter((k) => k.kind.startsWith("ship_") && k.kind !== "ship_active");
+        if (body) paint[body.kind](ctx, px, py, r, body);
+        // an item sharing its cell sits low and left, so neither hides the other
+        if (loose.length) { const tuck = all.length > 1 ? cell * 0.26 : 0; const top = loose[loose.length - 1]; (paint[top.kind] || paint.item)(ctx, px - tuck, py + tuck, tuck ? r * 0.75 : r, top); }
+        if (ships.length) {
+          const top = ships[ships.length - 1], mine = c.kind === "ship_active", o = body || mine ? cell * ORBIT : 0;
+          paint[top.kind](ctx, px + (mine ? -o : o), py - o, o ? r * ORBIT_SCALE : r, top);
+          if (ships.length > 1) {
+            ctx.font = `700 ${Math.max(9, cell * 0.42)}px "Starbour Mono", monospace`;
+            ctx.fillStyle = COL.star; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+            ctx.fillText("×" + ships.length, px + cell * 0.4, py + cell * 0.36);
+          }
+        }
       }
       if (g.target) {
         const [tx, ty] = [x0 + g.target[0] * cell, y0 + g.target[1] * cell];
@@ -389,15 +427,34 @@
       const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t / 420);
       const mark = g.level === "sector" ? g.ship : g.here;
       if (mark) {
-        const [px, py] = this.centre(mark[0], mark[1]);
+        let [px, py] = this.centre(mark[0], mark[1]);
         if (g.level === "sector") {
+          const to = this.berth(g);
+          let at = to;
+          if (this.glide) {
+            const k = Math.max(0, Math.min(1, (t - this.glide.t0) / GLIDE_MS)), e = k * k * (3 - 2 * k), f = this.glide.from;
+            at = { x: f.x + (to.x - f.x) * e, y: f.y + (to.y - f.y) * e, scale: f.scale + (to.scale - f.scale) * e };
+            const [fx, fy] = this.centre(f.x, f.y), [nx, ny] = this.centre(at.x, at.y);
+            const wake = ctx.createLinearGradient(fx, fy, nx + 0.01, ny + 0.01);
+            wake.addColorStop(0, "rgba(255,181,71,0)"); wake.addColorStop(1, `rgba(255,181,71,${0.75 * (1 - k * 0.4)})`);
+            ctx.strokeStyle = wake; ctx.lineWidth = Math.max(2, G.cell * 0.16); ctx.lineCap = "round";
+            ctx.beginPath(); ctx.moveTo(fx, fy); ctx.lineTo(nx, ny); ctx.stroke();
+            ctx.lineCap = "butt";
+            if (k >= 1) this.glide = null;
+          }
+          [px, py] = this.centre(at.x, at.y);
+          this.drawn = { x: at.x, y: at.y };          // read by the browser check (web/api/tests)
           for (const c of g.cells || []) {
             if (c.kind !== "ship_ai_battle") continue;
             const [bx, by] = this.centre(c.x, c.y);
             ctx.strokeStyle = `rgba(255,77,106,${0.25 + 0.5 * pulse})`; ctx.lineWidth = 1.5;
             ctx.beginPath(); ctx.arc(bx, by, G.cell * (0.55 + 0.15 * pulse), 0, Math.PI * 2); ctx.stroke();
           }
-          paint.ship_active(ctx, px, py, G.cell * 0.45);
+          if (to.scale !== 1 && !this.glide) {         // beside a planet or star: outline the cell the ship is really in
+            ctx.strokeStyle = "rgba(255,181,71,0.75)"; ctx.lineWidth = 1.25;
+            ctx.strokeRect(G.x0 + mark[0] * G.cell + 0.5, G.y0 + mark[1] * G.cell + 0.5, G.cell - 1, G.cell - 1);
+          }
+          paint.ship_active(ctx, px, py, G.cell * 0.45 * at.scale);
           if (g.countdown != null) {
             ctx.font = `700 ${Math.max(11, G.cell * 0.55)}px "Starbour Mono", monospace`;
             ctx.fillStyle = "#ffe066"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
@@ -409,7 +466,7 @@
         } else {
           drawGalaxy(ctx, px, py, G.cell * (0.4 + 0.04 * pulse), true);
         }
-        if (this.ping) {
+        if (this.ping && t >= this.ping) {
           const age = (t - this.ping) / 900;
           if (age >= 1) this.ping = 0;
           else {

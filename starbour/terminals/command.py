@@ -159,11 +159,11 @@ class CommandTerminal:
         return bool(snap and snap.get("game_over"))
 
     def countdown_without_escape(self) -> dict | None:
-        """CMD-17 / UX-04: the active ship's hazard when a countdown runs and no move or warp is queued."""
+        """CMD-17 / UX-04: the active ship's hazard when a countdown runs and no move, escape or warp is queued (D-173)."""
         ship = self.active_ship()
         if not ship or not isinstance(ship.get("hazard"), dict):
             return None
-        if any(o.get("command") in ("move", "warp") for o in ship.get("orders") or []):
+        if any(o.get("command") in ("move", "escape", "warp") for o in ship.get("orders") or []):
             return None
         return ship["hazard"]
 
