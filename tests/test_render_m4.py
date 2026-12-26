@@ -75,3 +75,31 @@ def test_help_fire_prints_the_ini_numbers(small_cfg: GameConfig) -> None:
     assert f"{small_cfg.torpedo_damage:g}" in text and f"{pct} %" in text
     for d in range(0, small_cfg.phaser_range + 1):
         assert f"{C.phaser_damage(start.phasers, small_cfg.phaser_damage_per_unit, d):g}" in text
+
+
+def test_a_ship_never_hides_the_planet_it_is_on(small_state: GameState, small_cfg: GameConfig) -> None:
+    """D-171 / SYM-14: the ship's glyph wins the cell and the planet shows beside it - docked, leaving and arriving, so that
+    sailing from one planet to the next never looks as if ship and planet had swapped places."""
+    from starbour.terminals import palette as P
+    from starbour.terminals import render_grid as RG
+    from tests.test_economy import dock
+    g = P.glyphs(small_cfg)
+    ship, planet = dock(small_state, 50)
+    w, h = small_cfg.sector_size
+
+    def rows() -> list[str]:
+        lines = [t.plain for t in RG.render_sector(small_state.snapshot(), small_cfg, 400, None)]
+        first = next(i for i, ln in enumerate(lines) if ln.startswith(" 0 "))
+        return lines[first:first + h]
+
+    def at(cell: tuple[int, int]) -> str:
+        i = 3 + cell[0] * RG.CELL_W
+        return rows()[cell[1]][i:i + RG.CELL_W]
+
+    planets = [tuple(p.cell) for p in small_state.planets_in(ship.galaxy, ship.sector)]
+    assert at(planet.cell) == g["ship_active"] + g["planet"]
+    assert sum(r.count(g["planet"]) for r in rows()) == len(planets)
+    here = tuple(planet.cell)
+    ship.position = (ship.galaxy, ship.sector, next(c for c in [(x, y) for x in range(w) for y in range(h)] if c not in planets))
+    assert at(here).startswith(g["planet"]) and at(ship.cell).startswith(g["ship_active"])
+    assert sum(r.count(g["planet"]) for r in rows()) == len(planets), "every planet stays on the map, whichever cell the ship is in"

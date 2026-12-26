@@ -147,7 +147,8 @@ def test_catalogue_covers_cmd_01_to_21() -> None:
     assert lookup("?") is COMMANDS["help"] and lookup("nope") is None
     lines = help_lines(shield_recharge=5)
     assert any("move" in ln for ln in lines) and not any("M4+" in ln for ln in lines), "every M4 command is available (CMD-12/13/15/20)"
-    assert lines[-1] == "Shields recharge 5 a turn outside hazards and battle (CM-05); planet cells are safe (HZ-07).", "D-127 footer"
+    assert lines[-1] == "Shields recharge 5 a turn outside hazards and battle (CM-05); planet cells are safe (HZ-07), except in the sector of a black hole, " \
+                        "wormhole or neutron star (HZ-04).", "D-127 footer, corrected by D-173"
     assert not help_lines("trade")[0].endswith("(not available until M4)"), "trade is available at M4 (CMD-12)"
     assert not help_lines("fire")[0].endswith("(not available until M3)")
     assert "persists" in help_lines("move")[1], "CMD-06 help text says the move persists (D-98)"

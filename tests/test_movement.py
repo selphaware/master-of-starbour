@@ -56,3 +56,22 @@ def test_impulse_against_pull() -> None:
     assert MV.remaining((0, 4), (0, 10)) == (0, 6) and MV.signed(6) == "+6" and MV.signed(-2) == "-2" and MV.signed(0) == "+0"
     assert MV.clamp_target((30, -3), (24, 24)) == (23, 0)
     assert MV.sector_centre((24, 24)) == (11.5, 11.5) and MV.sector_centre((12, 12)) == (5.5, 5.5)
+
+
+def test_a_turn_never_ends_on_a_star_that_is_only_on_the_way() -> None:
+    """D-175: shortened to the last clear cell, a sidestep when every shorter step is blocked, and a chosen star is still flown to."""
+    size = (12, 12)
+    assert MV.safe_step((0, 0), (8, 0), 4, set(), size) == MV.step_towards((0, 0), (8, 0), 4) == (4, 0)
+    assert MV.safe_step((0, 0), (8, 0), 4, {(4, 0)}, size) == (3, 0), "stops short"
+    assert MV.safe_step((0, 0), (8, 0), 4, {(2, 0)}, size) == (4, 0), "passing a star does nothing (HZ-01)"
+    assert MV.safe_step((0, 0), (8, 0), 4, {(4, 0), (3, 0)}, size) == (2, 0), "a binary star (SYM-13)"
+    assert MV.safe_step((0, 0), (4, 0), 4, {(4, 0)}, size) == (4, 0), "the destination was chosen"
+    assert MV.safe_step((5, 5), (9, 5), 0, {(5, 5)}, size) == (5, 5), "held by gravity"
+    for target in ((8, 0), (6, 6), (0, 9), (11, 11)):          # speed 1 and a star next door: round it, never stuck
+        first = MV.step_towards((0, 0), target, 1)
+        cell, turns = (0, 0), 0
+        while cell != target:
+            cell = MV.safe_step(cell, target, 1, {first}, size)
+            turns += 1
+            assert cell != first and turns <= 14, (target, cell)
+        assert turns <= max(target) + 1

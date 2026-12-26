@@ -206,7 +206,7 @@ class WebGame:
         ship = (snap.get("ships") or {}).get(cap.get("active_ship")) or {}
         if not confirmed:
             hz = ship.get("hazard") if isinstance(ship.get("hazard"), dict) else None
-            if hz is not None and not any(o.get("command") in ("move", "warp") for o in ship.get("orders") or []):
+            if hz is not None and not any(o.get("command") in ("move", "escape", "warp") for o in ship.get("orders") or []):
                 kind = str(hz.get("kind", "hazard")).replace("_", " ")
                 result.confirm = {"question": f"A {kind} is pulling you in ({hz.get('turns_left')} turn(s) left) and no move or warp "
                                               f"is queued. End the turn anyway?", "line": "end"}

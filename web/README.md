@@ -62,11 +62,15 @@ From the repository root, with Python 3.12:
 
 ```
 python -m pip install -e . pytest pytest-timeout
-python -m pytest web/api/tests -q          # 18 tests (two need node)
+python -m pytest web/api/tests -q          # 43 tests (some need node)
 python web/dev_server.py                   # then open http://127.0.0.1:8765, any email and password
 ```
 
-The tests include: every command line the deck can build, across four game states (new, docked with cargo,
+`test_offers.py` keeps the page honest (D-171, D-174): every planet stays on the chart whoever is on it, the
+course drawn is the course sailed, every button, suggestion and picker default is an order the engine accepts
+at that moment, and the prices, proceeds, levels and answers a picker shows are the ones the turn produces.
+
+The other tests include: every command line the deck can build, across four game states (new, docked with cargo,
 in battle, offer standing), parses with the game's own parser and is not refused by the engine for its form; one request at a time gives the byte-identical snapshot the engine gives when
 run in one go (D-67); the sector grid matches `render_grid` cell for cell, with AI ships, a
 battle and the target marker; the page's data never carries the snapshot; the allowance, the

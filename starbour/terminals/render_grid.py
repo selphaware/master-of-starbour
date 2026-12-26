@@ -15,6 +15,9 @@ M4 (SYM-08, SYM-09): a planet that refuses trade (the player's respect below
 ``planet_refuse_respect``, EF-04) or is in battle with the player draws in its own colour; a
 destroyed planet is gone from the terrain and draws nothing; an item stack draws only once
 revealed by a scan (or with fog of war off).
+
+D-171: a ship's glyph wins its cell (SYM-14), so the planet or star under a ship is drawn in the
+cell's spare column beside it - a docked ship never makes its planet vanish from the map.
 """
 from __future__ import annotations
 
@@ -122,6 +125,7 @@ def render_sector(snapshot: dict, cfg: GameConfig, width: int, height: int | Non
     cells: dict[tuple[int, int], tuple[str, str]] = {}
     sector_tint: str | None = None
     star_tints: dict[tuple[int, int], str] = {}
+    terrain_marks: dict[tuple[int, int], tuple[str, str]] = {}
     player_id = snapshot.get("player_id")
     my_battles = {s.get("in_battle") for s in (snapshot.get("ships") or {}).values() if s.get("captain") == player_id and s.get("in_battle")}
     planet_cells: dict[tuple[int, int], str] = {}
@@ -145,6 +149,7 @@ def render_sector(snapshot: dict, cfg: GameConfig, width: int, height: int | Non
                 planet_names[cell] = str(rec.get("name") or t.get("name") or planet_cells[cell])
             elif kind in ("black_hole", "neutron_star", "wormhole"):
                 cells[cell] = (g[kind], P.STYLES[kind])
+        terrain_marks = dict(cells)                     # D-171: what a ship in the same cell would hide
         for item in sector.get("items") or []:
             if item.get("revealed") or not fog:
                 cell = tuple(item.get("cell", (-1, -1)))
@@ -181,6 +186,7 @@ def render_sector(snapshot: dict, cfg: GameConfig, width: int, height: int | Non
     for cell in owned_cells:
         cells[cell] = (g["ship_owned"], P.STYLES["ship_owned"])
     cells[(cx, cy)] = (g["ship_active"], P.STYLES["ship_active"])
+    ship_cells = ai_cells | battle_cells | owned_cells | {(cx, cy)}
     in_battle = ship.get("in_battle")
 
     hazard = ship.get("hazard") if isinstance(ship.get("hazard"), dict) else None
@@ -212,6 +218,11 @@ def render_sector(snapshot: dict, cfg: GameConfig, width: int, height: int | Non
             if target_cell == (x, y) and (x, y) != (cx, cy):
                 chars.append((glyph, style))
                 chars.extend((ch, P.tinted(P.STYLES["target"], tint_kind)) for ch in g["target"].ljust(CELL_W - 1))   # GRD-08
+                continue
+            if (x, y) in terrain_marks and (x, y) in ship_cells:
+                mark, mark_style = terrain_marks[(x, y)]
+                chars.append((glyph, style))
+                chars.extend((ch, P.tinted(mark_style, tint_kind)) for ch in mark.ljust(CELL_W - 1))                  # D-171
                 continue
             text = glyph.ljust(CELL_W)
             chars.extend((ch, style) for ch in text)

@@ -190,6 +190,7 @@ body.doc { overflow: auto; }
 .pop button:hover, .pop button:focus-visible { border-color: var(--teal); background: rgba(56, 220, 230, 0.14); }
 .pop button.danger { border-color: rgba(255, 77, 106, 0.45); }
 .pop button.danger:hover { background: rgba(255, 77, 106, 0.14); border-color: var(--signal); }
+.pop .pop-note { margin: 2px 0 0; padding-left: 8px; border-left: 2px solid var(--lantern); color: var(--star); }
 .pop code { color: var(--mist); font-size: 12px; margin-left: 6px; }
 .legend { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; color: var(--mist); font-size: 13px; }
 .legend li { display: inline-flex; align-items: center; gap: 6px; }
@@ -359,7 +360,9 @@ pre.rich { margin: 0; font: 400 12.5px/1.32 var(--mono); white-space: pre; color
   .chartwrap { grid-template-columns: 1fr; grid-template-rows: auto auto auto auto; grid-template-areas: "top" "alerts" "box" "legend"; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; }
   #chart { width: 100%; height: auto; }
-  .console { grid-template-rows: minmax(220px, auto) auto auto auto; }
+  /* the buttons sit straight under the chart and stay put: the log comes last, with its own scroll */
+  .console { grid-template-rows: auto auto auto 260px; grid-template-areas: "sug" "deck" "cmd" "main"; }
+  .cmdline { border-top: 0; border-bottom: 1px solid var(--line); }
   .composer { left: 0; right: 0; bottom: 0; max-height: 64dvh; border-left: 0; border-right: 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
   .deck { flex-direction: column; gap: 8px; }
   .deck-groups { align-self: stretch; }

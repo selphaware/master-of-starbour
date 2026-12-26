@@ -27,7 +27,7 @@ from starbour.engine import hazards as H
 from starbour.engine import items as I
 from starbour.engine import movement as MV
 from starbour.engine import reputation as R
-from starbour.engine.orders import _counterparty, take_all, warp_factor
+from starbour.engine.orders import _counterparty, stop, take_all, warp_factor
 from starbour.engine.state import GameState
 from starbour.entities.captain import Captain
 from starbour.entities.planet import Planet
@@ -35,7 +35,7 @@ from starbour.entities.ship import Ship
 from starbour.world import names
 from starbour.world.generate import VOID, flatten_cell
 from starbour.world.grid import Coord, chebyshev, free_cell_at_distance, nearest_free_cell
-from starbour.world.stellar import WORMHOLE
+from starbour.world.stellar import STAR, WORMHOLE
 
 PHASES: tuple[tuple[str, str], ...] = (
     ("TP-01", "Orders"), ("TP-02", "Movement"), ("TP-03", "Hazards"), ("TP-04", "Combat"),
@@ -168,7 +168,7 @@ def _watched(state: GameState) -> tuple[Coord, Coord] | None:
 
 def resolve_impulse(state: GameState, cfg: GameConfig, ship: Ship, order: Order, events: list[dict], stats: dict,
                     visible: bool) -> bool:
-    """MV-01 / CMD-06 / CMD-11 / D-98: floor(speed - pull at departure) cells towards the target; the rest persists.
+    """MV-01 / CMD-06 / CMD-11 / D-98 / D-175: floor(speed - pull at departure) cells towards the target; the rest persists.
 
     Returns True when the ship changed cell.  A ship whose cells come to <= 0 is held by
     gravity (HZ-04) and keeps its order for next turn.  An ``escape`` is the same move;
@@ -191,7 +191,8 @@ def resolve_impulse(state: GameState, cfg: GameConfig, ship: Ship, order: Order,
                                 f"{ship.name} is held by gravity at {old[0]},{old[1]}: pull {pull:.2f} against speed {speed:g} - "
                                 f"floor({speed:g} - {pull:.2f}) = 0 cells (HZ-04, MV-01)", ["HZ-04", "MV-01", "OUT-03"]))
     else:
-        new = MV.step_towards(old, target, cells)
+        deadly = {tuple(t.cell) for t in state.terrain_of(ship) if t.kind == STAR or t.kind in H.HOLE_KINDS}
+        new = MV.safe_step(old, target, cells, deadly, cfg.sector_size)      # D-175: never stops on a star or hole on the way
         ship.position = (ship.galaxy, ship.sector, new)
     rx, ry = MV.remaining(new, target)
     player_owned = ship.captain_id == state.player_id
@@ -204,6 +205,10 @@ def resolve_impulse(state: GameState, cfg: GameConfig, ship: Ship, order: Order,
     if visible and cells > 0:
         netted = f", pull {pull:.2f} netted" if pull > 0 else ""
         text = f"{ship.name} moved {old[0]},{old[1]} -> {new[0]},{new[1]} (speed {speed:g}{netted}, {cells} cells)"
+        in_the_way = MV.step_towards(old, target, cells)
+        if new != in_the_way:
+            body = next((kind_text(t.kind) for t in state.terrain_of(ship) if tuple(t.cell) == in_the_way), "star")
+            text += f" - kept off the {body} at {in_the_way[0]},{in_the_way[1]} on the way (D-175)"
         if new == old:
             text = f"{ship.name} held position at {old[0]},{old[1]}"
         events.append(event("TP-02", "movement", "info", text, ["MV-01", "CMD-06", "OUT-02"]))
@@ -384,6 +389,7 @@ def cross_wormhole(state: GameState, cfg: GameConfig, ship: Ship, hazard: H.Haza
     ship.position = (pg, ps, cell)
     ship.hazard_turns = 0
     ship.hazard_key = None
+    dropped = stop(state, [ship.id])              # D-172: a course is a cell of the sector it was plotted in; it ends with the crossing
     if ship.captain_id == state.player_id:
         state.mark_visited(pg, ps)
     stats["wormhole_crossings"] = stats.get("wormhole_crossings", 0) + 1
@@ -392,6 +398,9 @@ def cross_wormhole(state: GameState, cfg: GameConfig, ship: Ship, hazard: H.Haza
                             f"{ship.name} was pulled into the wormhole at {hazard.cell[0]},{hazard.cell[1]} in {old} and emerged in sector "
                             f"{sector_text(pg, ps)} at cell {cell[0]},{cell[1]}, {chebyshev(cell, pc)} cells from the partner hole - inside its pull "
                             f"(HZ-05, CFG-62, D-114)", ["HZ-05", "ST-04", "D-114", "OUT-03"]))
+    if dropped and ship.captain_id == state.player_id:
+        events.append(event("TP-03", "movement", "info",
+                            f"{ship.name}: the course plotted in {old} ended with the crossing - set a new one (D-172)", ["CMD-06", "D-98", "D-172"]))
 
 
 def phase_hazards(state: GameState, cfg: GameConfig, events: list[dict], stats: dict) -> None:
@@ -432,7 +441,8 @@ def phase_hazards(state: GameState, cfg: GameConfig, events: list[dict], stats: 
             note = ""
             if is_player and (ship.galaxy, ship.sector) != state.hazard_note_sector:
                 state.hazard_note_sector = (ship.galaxy, ship.sector)     # D-127: once per sector entry
-                note = " - planet cells are safe (HZ-07)"
+                note = (" - planet cells are safe (HZ-07)" if hz.kind == "star"
+                        else " - nowhere in this sector is out of its reach, planet cells included (HZ-04, D-173)")
             events.append(event("TP-03", "hazard", "warning",
                                 f"{ship.name} is in the pull of the {kind_text(hz.kind)} at {hz.cell[0]},{hz.cell[1]} ({hz.distance} cells): "
                                 f"pull {hz.pull:.2f}, {left} turn(s) until pulled in{drained} (HZ-0{2 if hz.kind == 'star' else 4}, D-100){note}",

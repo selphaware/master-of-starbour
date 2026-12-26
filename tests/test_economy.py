@@ -131,6 +131,18 @@ def test_buy_ship_in_gold_adds_a_ship_to_the_fleet(small_state: GameState, small
     assert isinstance(res, O.Rejected) and "gold" in res.reason
 
 
+def test_a_master_buys_a_ship_with_no_gold_in_hand(small_state: GameState, small_cfg: GameConfig) -> None:
+    """EG-07 / D-173: the check at submission waives the price for infinite wealth, as resolve_buy always did."""
+    ship, _ = dock(small_state, 50)
+    cls = min(((k[5:], v) for k, v in small_cfg.prices.items() if k.startswith("ship_")), key=lambda kv: kv[1])[0]
+    cap = small_state.player
+    cap.master = cap.infinite_wealth = True
+    cap.fear = cap.respect = 100
+    cap.gold, cap.silver = 0, 0
+    state, _ = run(small_state, small_cfg, f"buy ship {cls}")
+    assert len(cap.ships) == 2 and state.last_stats["trades"][0]["accepted"] is True and (cap.gold, cap.silver) == (0, 0)
+
+
 # --------------------------------------------------------------------------- barter (CMD-12, TR-06)
 
 def test_barter_threshold_with_a_planet(small_state: GameState, small_cfg: GameConfig) -> None:

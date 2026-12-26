@@ -220,7 +220,7 @@ def validate(state: GameState, order: Order, cfg: GameConfig) -> str | None:
             price = cfg.prices.get(f"ship_{spec.cls}")
             if price is None or spec.cls not in cfg.ships:
                 return f"{planet.name} sells no ship of class {spec.cls!r} - [prices] lists ship_{{class}} for {', '.join(sorted(k[5:] for k in cfg.prices if k.startswith('ship_')))} (PRC-05)"
-            if cap.gold < int(price):
+            if not cap.infinite_wealth and cap.gold < int(price):      # EG-07 / D-173: as resolve_buy judges it at TP-05
                 return f"not enough gold: {price} needed, {cap.gold} held (PRC-05)"
             return None
         unit = E.planet_unit_price(cfg, spec.item, cap.respect, selling=(order.command == "sell"))

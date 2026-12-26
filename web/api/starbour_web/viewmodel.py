@@ -19,7 +19,10 @@ from rich.terminal_theme import TerminalTheme
 from rich.text import Text
 
 from starbour.commands.catalogue import available_names, group_names
+from starbour.commands.parse import CommandError, parse_escape, parse_move
 from starbour.config import GameConfig
+from starbour.engine import economy as E
+from starbour.engine import movement as MV
 from starbour.terminals import render_command as RC
 from starbour.terminals import render_grid as RG
 from starbour.terminals import render_status as RS
@@ -38,6 +41,7 @@ SPACE_THEME = TerminalTheme(
     ],
 )
 HTML_FORMAT = '<pre class="rich">{code}</pre>'
+DEADLY = ("star", "black_hole", "neutron_star", "wormhole")      # phases.resolve_impulse keeps a course off these (D-175)
 STATUS_WIDTH = 64      # T4 draws every panel at most 64 wide (render_status.PANEL_WIDTH); the battle table is cut to fit
 
 
@@ -80,7 +84,11 @@ def grid_sector(snapshot: dict, cfg: GameConfig) -> dict:
     show_terrain = _visited(snapshot, gx, gy, sx, sy) or not fog
     player_id = snapshot.get("player_id")
     my_battles = {s.get("in_battle") for s in (snapshot.get("ships") or {}).values() if s.get("captain") == player_id and s.get("in_battle")}
-    cells: dict[tuple[int, int], dict] = {}
+    stacks: dict[tuple[int, int], list[dict]] = {}      # everything in a cell, bottom to top (SYM-14: the top one is T2's glyph)
+
+    def put(cell: tuple, thing: dict) -> None:
+        stacks.setdefault((int(cell[0]), int(cell[1])), []).append(thing)
+
     sector_tint, star_tints = None, {}
     planet_cells: dict[tuple[int, int], str] = {}
     planet_names: dict[tuple[int, int], str] = {}
@@ -92,7 +100,7 @@ def grid_sector(snapshot: dict, cfg: GameConfig) -> dict:
             kind = t.get("kind", "")
             cell = tuple(t.get("cell", (-1, -1)))
             if kind == "star":
-                cells[cell] = {"kind": "star", "colour": str(t.get("colour", ""))}
+                put(cell, {"kind": "star", "colour": str(t.get("colour", ""))})
             elif kind == "planet":
                 rec = records.get(cell) or {}
                 if rec.get("destroyed"):
@@ -101,20 +109,20 @@ def grid_sector(snapshot: dict, cfg: GameConfig) -> dict:
                 pid = str(rec.get("id") or t.get("id") or "")
                 planet_cells[cell] = pid
                 planet_names[cell] = str(rec.get("name") or t.get("name") or pid)
-                cells[cell] = {"kind": "planet", "hostile": hostile, "id": pid, "name": planet_names[cell]}
+                put(cell, {"kind": "planet", "hostile": hostile, "id": pid, "name": planet_names[cell]})
             elif kind in ("black_hole", "neutron_star", "wormhole"):
-                cells[cell] = {"kind": kind}
+                put(cell, {"kind": kind})
         for item in sector.get("items") or []:
             if item.get("revealed") or not fog:
                 cell = tuple(item.get("cell", (-1, -1)))
                 special = item.get("rarity") == "special"
-                cells[cell] = {"kind": "item_special" if special else "item", "name": str(item.get("name", item.get("element", "")))}
+                put(cell, {"kind": "item_special" if special else "item", "name": str(item.get("name", item.get("element", "")))})
     target_id = ship.get("target")
     target_cell = None
     for cell, pid in planet_cells.items():
         if pid and pid == target_id:
             target_cell = cell
-    groups: dict[str, dict[tuple[int, int], dict]] = {"ship_ai": {}, "ship_ai_battle": {}, "ship_owned": {}}
+    groups: dict[str, list[tuple[tuple[int, int], dict]]] = {"ship_ai": [], "ship_ai_battle": [], "ship_owned": []}
     captains = snapshot.get("captains") or {}
     for sid, s in (snapshot.get("ships") or {}).items():
         pos = s.get("position")
@@ -128,15 +136,15 @@ def grid_sector(snapshot: dict, cfg: GameConfig) -> dict:
         info = {"id": sid, "name": str(s.get("name", sid)), "class": str(s.get("class", "")),
                 "captain": str((captains.get(s.get("captain")) or {}).get("name", s.get("captain", "")))}
         if s.get("captain") == player_id:
-            groups["ship_owned"][cell] = info
+            groups["ship_owned"].append((cell, info))
         elif s.get("in_battle") and s.get("in_battle") in my_battles:
-            groups["ship_ai_battle"][cell] = info
+            groups["ship_ai_battle"].append((cell, info))
         else:
-            groups["ship_ai"][cell] = info
+            groups["ship_ai"].append((cell, info))
     for kind in ("ship_ai", "ship_ai_battle", "ship_owned"):       # the precedence render_sector draws them in
-        for cell, info in groups[kind].items():
-            cells[cell] = dict(info, kind=kind)
-    cells[(cx, cy)] = {"kind": "ship_active", "name": str(ship.get("name", "")), "id": str(cap.get("active_ship", ""))}
+        for cell, info in groups[kind]:
+            put(cell, dict(info, kind=kind))
+    put((cx, cy), {"kind": "ship_active", "name": str(ship.get("name", "")), "id": str(cap.get("active_ship", ""))})
     hazard = ship.get("hazard") if isinstance(ship.get("hazard"), dict) else None
     out.update({
         "galaxy": [gx, gy], "sector": [sx, sy], "ship": [cx, cy],
@@ -150,7 +158,8 @@ def grid_sector(snapshot: dict, cfg: GameConfig) -> dict:
         "countdown": hazard.get("turns_left") if hazard else None,
         "hazard": {"kind": str(hazard.get("kind", "")), "cell": hazard.get("cell"), "pull": hazard.get("pull"),
                    "drain": hazard.get("drain"), "turns_left": hazard.get("turns_left")} if hazard else None,
-        "cells": [dict(v, x=k[0], y=k[1]) for k, v in sorted(cells.items())],
+        # D-171: "under" is what the top thing would hide - the planet a ship is docked at, a second ship, an item
+        "cells": [dict(v[-1], x=k[0], y=k[1], **({"under": v[:-1]} if len(v) > 1 else {})) for k, v in sorted(stacks.items())],
     })
     return out
 
@@ -193,6 +202,58 @@ def grid(snapshot: dict, cfg: GameConfig) -> dict:
     return grid_sector(snapshot, cfg)
 
 
+# ---------------------------------------------------------------------- where the ship is going (CMD-06, CMD-11, D-98)
+def course(snapshot: dict, cfg: GameConfig) -> dict | None:
+    """The active ship's queued or persisting move as the engine will read it at TP-02: the destination cell, where the ship will
+    be after this turn, and the cells it covers (0 = held by gravity, HZ-04)."""
+    _, ship = _player(snapshot)
+    if not ship:
+        return None
+    cell = tuple(int(v) for v in ship["position"][2])
+    for o in reversed(ship.get("orders") or []):
+        if o.get("command") not in ("move", "escape"):
+            continue
+        try:
+            spec = (parse_move if o["command"] == "move" else parse_escape)([str(a) for a in o.get("args") or []])
+        except CommandError:
+            return None
+        size = snapshot.get("sizes", {}).get("sector", list(cfg.sector_size))
+        target = MV.clamp_target(spec.target(cell), size)
+        hz = ship.get("hazard") if isinstance(ship.get("hazard"), dict) else None
+        engine = float(ship.get("engine", 0) or 0)
+        cells = MV.impulse_cells(min(spec.speed if spec.speed is not None else engine, engine), float(hz.get("pull", 0) or 0) if hz else 0.0)
+        (gx, gy), (sx, sy), _ = ship["position"]
+        terrain = ((snapshot.get("sectors") or {}).get(f"{gx},{gy}/{sx},{sy}") or {}).get("terrain") or []
+        deadly = {tuple(t["cell"]) for t in terrain if t.get("kind") in DEADLY}
+        return {"cell": list(target), "next": list(MV.safe_step(cell, target, cells, deadly, size)), "cells": cells}      # D-175
+    return None
+
+
+def ways_out(ship: dict, pull: float, cfg: GameConfig) -> dict:
+    """MV-01, MV-02, MV-03: whether impulse moves the ship at all against this pull, and whether a warp reaches even the next sector."""
+    eff = MV.effective_factor(float(ship.get("warp", 0) or 0), pull)
+    return {"can_move": MV.impulse_cells(float(ship.get("engine", 0) or 0), pull) > 0,
+            "can_warp": eff > 0 and MV.warp_reach(eff, cfg.warp_curve_base, cfg.warp_curve_exponent) >= 1.0}
+
+
+def leaving_with_orders(snapshot: dict, cfg: GameConfig) -> str | None:
+    """TP-02 comes before TP-05: a purchase, sale, barter or pickup queued here fails if the ship has moved off by then."""
+    _, ship = _player(snapshot)
+    if not ship:
+        return None
+    here = [str(o.get("command")) for o in ship.get("orders") or [] if o.get("command") in ("buy", "sell", "trade", "pickup")]
+    if not here:
+        return None
+    warping = any(o.get("command") == "warp" for o in ship.get("orders") or [])
+    c = course(snapshot, cfg)
+    cell = [int(v) for v in ship["position"][2]]
+    if not warping and (c is None or c["next"] == cell):
+        return None
+    what = {"buy": "purchase", "sell": "sale", "trade": "barter", "pickup": "pickup"}
+    named = " and ".join(dict.fromkeys(what[h] for h in here))
+    return f"Your ship moves before it trades, so the {named} you queued here will fail once you leave. End the turn first, then set your course."
+
+
 # ---------------------------------------------------------------------- HUD (T4 at a glance)
 def hud(snapshot: dict, cfg: GameConfig) -> dict:
     cap, ship = _player(snapshot)
@@ -221,7 +282,8 @@ def hud(snapshot: dict, cfg: GameConfig) -> dict:
             "galaxy": list(pos[0]), "sector": list(pos[1]), "cell": list(pos[2]),
             "deep": ((snapshot.get("sectors") or {}).get(key) or {}).get("kind") == "void",
             "battle": ship.get("in_battle"),
-            "hazard": {"kind": str(hz.get("kind", "")), "turns_left": hz.get("turns_left"), "pull": float(hz.get("pull", 0) or 0)} if hz else None,
+            "hazard": {"kind": str(hz.get("kind", "")), "turns_left": hz.get("turns_left"), "pull": float(hz.get("pull", 0) or 0),
+                       **ways_out(ship, float(hz.get("pull", 0) or 0), cfg)} if hz else None,
             "orders_queued": int(ship.get("orders_queued", 0)),
         }
     return h
@@ -251,10 +313,11 @@ def targets(snapshot: dict, cfg: GameConfig) -> dict:
     ships.sort(key=lambda e: (e["distance"], e["id"]))
     planets = []
     g = grid_sector(snapshot, cfg)
-    for c in g.get("cells") or []:
-        if c.get("kind") == "planet":
-            planets.append({"id": c["id"], "name": c["name"], "cell": [c["x"], c["y"]], "hostile": c["hostile"],
-                            "distance": max(abs(c["x"] - cx), abs(c["y"] - cy)), "fighting": c["id"] in fighting})
+    for cell in g.get("cells") or []:
+        for c in [*(cell.get("under") or []), cell]:
+            if c.get("kind") == "planet":
+                planets.append({"id": c["id"], "name": c["name"], "cell": [cell["x"], cell["y"]], "hostile": c["hostile"],
+                                "distance": max(abs(cell["x"] - cx), abs(cell["y"] - cy)), "fighting": c["id"] in fighting})
     planets.sort(key=lambda e: (e["distance"], e["id"]))
     docked = RS.docked_planet(snapshot)
     return {"ships": ships, "planets": planets,
@@ -321,8 +384,6 @@ def deck(snapshot: dict, cfg: GameConfig, tg: dict) -> dict:
     """Everything the page's command pickers need, computed with the engine's own formulas so a picker never offers what
     the engine would refuse for a reason the page could have known: prices (PRC-01...05), upgrade amounts and caps
     (UP-01...05), warp reach (MV-02, MV-03), weapon ranges and hit chance (CM-02...04, UX-09), standing peace offers (D-122)."""
-    from starbour.engine import economy as E
-    from starbour.engine import movement as MV
     cap, ship = _player(snapshot)
     out: dict = {
         "rules": {"torpedo_range": int(cfg.torpedo_range), "phaser_range": int(cfg.phaser_range), "warp_base": float(cfg.warp_curve_base),
@@ -354,10 +415,12 @@ def deck(snapshot: dict, cfg: GameConfig, tg: dict) -> dict:
         out["upgrades"].append({"component": comp, "current": current, "cap": limit, "options": opts})
     # item stacks scanned in this very cell (IT-04: pickup needs a scan first)
     sector = (snapshot.get("sectors") or {}).get(f"{gx},{gy}/{sx},{sy}") or {}
+    guardians = any(c.get("guardian") and c.get("ships") for c in (snapshot.get("captains") or {}).values())      # CM-13: no Lodestone while one lives
     for it in sector.get("items") or []:
         if it.get("revealed") and list(it.get("cell") or []) == [cx, cy] and it.get("element"):
             out["here_items"].append({"element": str(it["element"]), "units": int(it.get("units", 1)),
-                                      "special": it.get("rarity") == "special", "ultimate": bool(it.get("ultimate"))})
+                                      "special": it.get("rarity") == "special", "ultimate": bool(it.get("ultimate")),
+                                      "guarded": bool(it.get("ultimate")) and guardians})
     # the planet in this cell: prices at the captain's respect, its stock, ships for sale
     docked = RS.docked_planet(snapshot)
     respect = float(cap.get("respect", 0))
@@ -372,18 +435,22 @@ def deck(snapshot: dict, cfg: GameConfig, tg: dict) -> dict:
             in_stock = stock.get(item) if item in ("food", "water") else (stock.get("elements") or {}).get(item, 0) if item in cfg.elements else None
             if item in cfg.elements and not in_stock and not have:
                 continue
-            rows.append({"item": item, "buy": round(buy, 2) if buy else None, "sell": round(sell, 2) if sell else None,
+            rows.append({"item": item, "buy": buy or None, "sell": sell or None,
                          "stock": in_stock, "have": have})
         out["market"] = {"planet": pid, "name": str(p.get("name", pid)), "trades": bool(p.get("trades_with_player")), "items": rows,
                          "ships": [{"class": k[5:], "gold": int(v)} for k, v in sorted(cfg.prices.items()) if k.startswith("ship_")],
                          "wealth": int(cap.get("gold", 0)) * int(cfg.silver_per_gold) + int(cap.get("silver", 0)),   # economy.wealth (TR-01)
-                         "infinite": bool(cap.get("infinite_wealth"))}
-        out["counterparties"].append({"id": pid, "name": str(p.get("name", pid)), "kind": "planet"})
+                         "gold": int(cap.get("gold", 0)), "infinite": bool(cap.get("infinite_wealth"))}
+        out["market"]["quick"] = [q for q in (_quick_buy(out["market"], item, n) for item, n in (("food", 10), ("water", 10), ("torpedo", 2))) if q]
+        if p.get("trades_with_player"):
+            out["counterparties"].append({"id": pid, "name": str(p.get("name", pid)), "kind": "planet",
+                                          "factor": E.barter_factor(E.disposition(respect), float(cfg.planet_price_band))})       # TR-06, D-142
     # captains in this very cell can be traded with (TR-02)
     captains = snapshot.get("captains") or {}
     for s in tg.get("ships") or []:
         if s["distance"] == 0 and s["captain_id"] not in {c["id"] for c in out["counterparties"]}:
-            out["counterparties"].append({"id": s["captain_id"], "name": f"Captain {s['captain']}", "kind": "captain"})
+            out["counterparties"].append({"id": s["captain_id"], "name": f"Captain {s['captain']}", "kind": "captain",
+                                          "factor": E.barter_factor(E.disposition(respect), float(cfg.respect_price_band))})
     # fire: every ship and planet in the sector, with range and the live hit chance (UX-09)
     my_phasers = float(ship.get("phasers", 0) or 0)
     for s in tg.get("ships") or []:
@@ -401,33 +468,73 @@ def deck(snapshot: dict, cfg: GameConfig, tg: dict) -> dict:
                             "fighting": pl["fighting"], "torpedo_in_range": d <= cfg.torpedo_range, "phaser_in_range": d <= cfg.phaser_range,
                             "hit_pct": n["hit_pct"], "torpedo_damage": n["torpedo_damage"],
                             "phaser_damage": n["phaser_damages"][d] if d < len(n["phaser_damages"]) else 0})
+    for f in out["fire"]:
+        f["weapons"], f["why"] = _weapons(ship, f["distance"], cfg)
     out["battle"] = _battle_for(snapshot, ship)
     return out
 
 
+def _weapons(ship: dict, distance: int, cfg: GameConfig) -> tuple[list[str], str | None]:
+    """orders._fire_weapons: what can be fired at this distance now - the engine refuses a fire order that is out of range when it is
+    given, and judges the range again after everyone has moved (CMD-08, CM-02)."""
+    torp, phas = int(ship.get("torpedoes", 0) or 0) >= 1, float(ship.get("phasers", 0) or 0) > 0
+    usable = [w for w, ok in (("torpedo", torp and distance <= cfg.torpedo_range), ("phaser", phas and distance <= cfg.phaser_range)) if ok]
+    if usable:
+        return usable, None
+    if not torp and not phas:
+        return [], "you have no torpedoes and no phasers"
+    reach = max(int(cfg.torpedo_range) if torp else 0, int(cfg.phaser_range) if phas else 0)
+    return [], f"{distance} cells away, and your weapons reach {reach}"
+
+
+def _quick_buy(market: dict, item: str, want: int) -> dict | None:
+    """A one-tap purchase no larger than the planet's stock and the captain's purse, or None."""
+    row = next((r for r in market["items"] if r["item"] == item), None)
+    if not row or not row["buy"] or not market["trades"]:
+        return None
+    n = min(want, row["stock"] if row["stock"] is not None else want)
+    if not market["infinite"]:
+        n = E.affordable(row["buy"], n, market["wealth"])
+    if n < 1:
+        return None
+    name = {"torpedo": "torpedo" if n == 1 else "torpedoes"}.get(item, item)
+    return {"item": item, "n": n, "label": f"Buy {n} {name}", "line": f"buy {item} {n}"}
+
+
 def suggestions(view: dict) -> list[dict]:
     """Up to four next moves worth one tap, from the situation alone (no rules of play are decided here):
-    {label, line (a full command) or compose (a command to open in the picker), tone}."""
+    {label, line (a full command) or compose (a command to open in the picker), tone}.  A ``line`` is only offered when the engine
+    would accept it now (web/api/tests/test_offers.py)."""
     h, d, g, t = view["hud"], view["deck"], view["grid"], view["targets"]
     s, out = h.get("ship"), []
     if view["game_over"] or not s:
         return out
-    queued = " ".join(view.get("orders") or [])
-    moving = " move " in f" {queued}" or "warp " in queued or "escape " in queued
-    if s.get("hazard") and not moving:
-        kind = s["hazard"]["kind"]
-        if kind == "star":
+    commands = {str(line).split(". ", 1)[-1].split(" ", 1)[0] for line in view.get("orders") or []}
+    moving = bool(commands & {"move", "warp", "escape"})
+    hz = s.get("hazard")
+    if hz and not moving:
+        kind = hz["kind"].replace("_", " ")
+        if hz["kind"] == "star" and hz["can_move"]:
             out.append({"label": "Leave the star’s cell", "compose": "move", "tone": "danger"})
+        elif hz["can_warp"]:
+            out.append({"label": f"Warp out of the {kind}’s pull", "compose": "warp", "tone": "danger"})
+        elif hz["can_move"]:
+            out.append({"label": f"Move away from the {kind}", "compose": "move", "tone": "danger"})
         else:
-            out.append({"label": f"Warp out of the {kind.replace('_', ' ')}’s pull", "compose": "warp", "tone": "danger"})
+            for part in ("warp", "engine"):
+                u = next((u for u in d.get("upgrades") or [] if u["component"] == part and (u["cap"] is None or u["current"] < u["cap"])), None)
+                opt = next((o for o in (u or {}).get("options", []) if o["have"] > 0), None)
+                if opt:
+                    out.append({"label": f"Upgrade {'the warp core' if part == 'warp' else 'the engine'} to break free",
+                                "line": f"upgrade {part} with {opt['element']}", "tone": "danger"})
+                    break
     b = d.get("battle")
     if b:
-        enemies = [f for f in d["fire"] if f["fighting"]]
+        enemy = next((f for f in d["fire"] if f["fighting"] and f["weapons"]), None)
         if b["their_offer"]:
             out.append({"label": f"Accept {b['enemy_name']}’s peace offer", "line": f"peace accept {b['enemy']}", "tone": "good"})
-        if enemies and "fire " not in queued:
-            e = enemies[0]
-            out.append({"label": f"Fire on the {e['name']}", "line": f"fire {e['id']}", "tone": "danger"})
+        if enemy and "fire" not in commands:
+            out.append({"label": f"Fire on {'' if enemy['kind'] == 'planet' else 'the '}{enemy['name']}", "line": f"fire {enemy['id']}", "tone": "danger"})
         if not b["my_offer"] and not b["their_offer"]:
             out.append({"label": f"Offer peace to {b['enemy_name']}", "line": f"peace offer {b['enemy']}"})
         out.append({"label": "Escape out of range", "compose": "escape"})
@@ -435,24 +542,25 @@ def suggestions(view: dict) -> list[dict]:
     m = d.get("market")
     if low and not h.get("master"):
         if m and m["trades"]:
-            for item in ("food", "water"):
-                if h[item] <= h["warn_turns"] + 5:
-                    out.append({"label": f"Buy 10 {item}", "line": f"buy {item} 10", "tone": "good"})
-        else:
-            near = next((p for p in t.get("planets") or [] if not p["hostile"]), None)
-            if near:
+            out += [{"label": q["label"], "line": q["line"], "tone": "good"} for q in m["quick"]
+                    if q["item"] in ("food", "water") and h[q["item"]] <= h["warn_turns"] + 5]
+        elif not moving:
+            near = next((p for p in t.get("planets") or [] if not p["hostile"] and p["distance"] > 0), None)
+            if near and not (hz and not hz["can_move"]):
                 out.append({"label": f"Set course for {near['name']} to restock", "line": f"move {near['cell'][0]} {near['cell'][1]}"})
     for it in d.get("here_items") or []:
-        out.append({"label": f"Pick up {it['element'].replace('_', ' ')}", "line": f"pickup {it['element']}", "tone": "good"})
+        if it["guarded"]:
+            continue
+        out.append({"label": f"Pick up {'the Lodestone' if it['ultimate'] else it['element'].replace('_', ' ')}", "line": f"pickup {it['element']}", "tone": "good"})
         break
     for u in d.get("upgrades") or []:
         opt = next((o for o in u["options"] if o["have"] > 0), None)
-        if opt and (u["cap"] is None or u["current"] < u["cap"]):
+        if opt and (u["cap"] is None or u["current"] < u["cap"]) and not any(str(x.get("line", "")).startswith("upgrade") for x in out):
             out.append({"label": f"Upgrade {u['component']} with {opt['element'].replace('_', ' ')}", "line": f"upgrade {u['component']} with {opt['element']}"})
             break
     if m and m["trades"] and not low:
         out.append({"label": f"Trade at {m['name']}", "compose": "buy"})
-    if not moving and not b and not s.get("hazard") and g.get("level") == "sector":
+    if not moving and not b and not hz and g.get("level") == "sector":
         out.append({"label": "Set a course", "compose": "move"})
     seen, uniq = set(), []
     for x in out:
@@ -482,6 +590,8 @@ def build_view(snapshot: dict, cfg: GameConfig) -> dict:
         "targets": tg,
         "completions": completions(snapshot, cfg),
         "deck": deck(snapshot, cfg, tg),
+        "course": course(snapshot, cfg),
+        "clash": leaving_with_orders(snapshot, cfg),
     }
     view["suggestions"] = suggestions(view)
     return view
